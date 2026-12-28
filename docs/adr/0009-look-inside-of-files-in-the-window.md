@@ -34,4 +34,5 @@ disk, and does not touch the running program for it.
   reads the memory.
 - Without a PDB file, only exported and imported functions have names.
 - Functions are only known for x86_64 PE files. For others, the code after a position is shown.
-- Which places call a function is not known yet. That needs a look at the whole code.
+- Which places call a function was not known at first.
+  [Decision 0010](0010-search-uses-and-keep-notes.md) adds that.

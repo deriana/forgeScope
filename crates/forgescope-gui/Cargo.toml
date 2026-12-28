@@ -16,6 +16,8 @@ eframe.workspace = true
 forgescope-binary.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -24,9 +26,6 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

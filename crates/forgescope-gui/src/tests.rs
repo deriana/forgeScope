@@ -267,6 +267,88 @@ fn the_files_of_a_program_can_be_explored() {
 }
 
 #[test]
+fn a_text_leads_to_its_code_and_keeps_a_name() {
+    let folder = new_folder("notes");
+    let mut window = Window::saving_to(folder.clone());
+    window.choose_self();
+    window.click("Inside");
+    window.click("Texts");
+    window.click("Find a text");
+    // `view::draw` shows this text.
+    // Each letter starts a search, and the field has to stay active.
+    for letter in "choose one on the".chars() {
+        window.type_in(&letter.to_string());
+        window.see(" texts");
+    }
+    window.click("Choose one on the left");
+    window.see("Used in 1 place.");
+    window.click("+0x");
+    window.see("view::");
+    window.see("Name it");
+
+    window.click("Name it");
+    window.click("Own name");
+    window.type_in("draws the window");
+    window.click("What it does");
+    window.type_in("found by its text");
+    window.click("Save");
+    window.see("draws the window");
+    window.see("found by its text");
+    // The name in the file is still there.
+    window.see("view::");
+    window.click("Used by");
+    window.see("draws the window");
+
+    // A new window knows it as well.
+    drop(window);
+    let mut window = Window::saving_to(folder.clone());
+    window.choose_self();
+    window.click("Inside");
+    window.see("Your notes");
+    window.click("draws the window");
+    window.see("Name it");
+    window.see("found by its text");
+    window.click("Who uses it?");
+    window.see("Used in ");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_import_leads_to_its_callers() {
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.click("Used by");
+    window.see("Click on a text or an import");
+    window.click("Imports");
+    window.click("Only with this text");
+    window.type_in("SHDefExtractIconW");
+    // The first one is what was typed.
+    window.click(" SHDefExtractIconW");
+    window.see("SHDefExtractIconW in ");
+    window.see("Used in ");
+    window.see("icon::");
+}
+
+#[test]
+fn notes_that_cannot_be_saved_are_explained() {
+    let folder = new_folder("no-notes");
+    fs::write(&folder, "a file instead of a folder").unwrap();
+    let mut window = Window::saving_to(folder.clone());
+    window.choose_self();
+    window.click("Inside");
+    window.click("Code");
+    window.click("Name it");
+    window.click("Own name");
+    window.type_in("start");
+    window.click("Save");
+    window.see(".notes.json: ");
+    // What was typed is not lost.
+    window.see("start");
+    fs::remove_file(folder).unwrap();
+}
+
+#[test]
 fn other_files_are_refused() {
     let path = std::env::temp_dir().join(format!("forgescope-{}.dll", std::process::id()));
     fs::write(&path, "no program").unwrap();

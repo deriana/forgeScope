@@ -75,9 +75,9 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-026 | Show what the files of a program are made of in the window | Should | Done |
 | PR-027 | Tell in plain words what a program could do, with the functions that are the reason | Should | Done, for PE files |
 | PR-028 | Follow calls through the machine code with clicks, with the names of imported functions | Should | Done, names for x86_64 |
-| PR-029 | List the places that call a function or use an import | Should | Planned, stage 5 |
-| PR-030 | Search the texts in a file, and show the code that uses one | Should | Planned, stage 5 |
-| PR-031 | Give own names and notes to functions, saved in a file next to the recordings | Could | Planned, stage 5 |
+| PR-029 | List the places that call a function or use an import | Should | Done, for x86 |
+| PR-030 | Search the texts in a file, and show the code that uses one | Should | Done, for Latin letters |
+| PR-031 | Give own names and notes to functions, saved in a file next to the recordings | Could | Done, for each build |
 | PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
 | PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
 | PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
@@ -94,7 +94,8 @@ who debug their own programs may find it useful too, which is an assumption.
    [decision 0007](adr/0007-a-window-with-egui.md).
 4. **Look inside.** The files of a program, what they could do, and their code, without touching
    the running program. See [decision 0009](adr/0009-look-inside-of-files-in-the-window.md).
-5. **Find the way.** From an import or a text to the code that uses it, with own notes.
+5. **Find the way.** From an import or a text to the code that uses it, with own notes. See
+   [decision 0010](adr/0010-search-uses-and-keep-notes.md).
 6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
@@ -119,6 +120,7 @@ run yet.
 - Files are untrusted. A damaged one leads to an error, not to a panic.
 - A path in a file cannot make ForgeScope contact another computer. See
   [decision 0003](adr/0003-function-names-from-pdb.md).
+- Notes are never written into the program, and a file with notes that cannot be read is kept.
 - What a program could do is always shown with the reason, and never as a verdict.
 - Names from files and processes cannot send control characters to the terminal.
 - An export of `watch` contains the watched values and the instructions, and one of `monitor`

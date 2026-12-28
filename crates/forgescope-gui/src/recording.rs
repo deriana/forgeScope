@@ -47,7 +47,7 @@ impl Recording {
 }
 
 /// The name of a program without characters that files cannot have.
-fn file_name(program: &str) -> String {
+pub fn file_name(program: &str) -> String {
     let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
     program
         .chars()

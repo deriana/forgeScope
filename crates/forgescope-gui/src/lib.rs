@@ -11,6 +11,7 @@ mod groups;
 mod icon;
 mod inside;
 mod map;
+mod notes;
 mod pages;
 mod recording;
 mod style;

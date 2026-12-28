@@ -1174,6 +1174,7 @@ dependencies = [
  "forgescope-binary",
  "forgescope-monitor",
  "forgescope-process",
+ "serde",
  "serde_json",
  "windows-sys 0.101.0",
 ]

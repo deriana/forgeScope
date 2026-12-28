@@ -88,7 +88,7 @@ impl App {
             selected: None,
             session: None,
             icons: Icons::new(Arc::clone(&repaint)),
-            inside: Inside::new(Arc::clone(&repaint)),
+            inside: Inside::new(Arc::clone(&repaint), folder.clone()),
             folder,
             interval,
             repaint,

@@ -21,8 +21,9 @@ time, and below that:
 - **Map**: the program in the middle, with lines to the companies whose servers it talks to and
   to the folders whose files it has open. Click on one of them for the details.
 - **Inside**: the files of the program. ForgeScope tells in plain words what each could do, lists
-  its imports and exports, and shows its machine code. Click on a call to follow it. This only
-  reads files from the disk.
+  its imports and exports, and shows its machine code. Click on a call to follow it.
+  Search a message under **Texts** and click on it to find the code that uses it. Own names and
+  notes are saved in `Documents\ForgeScope`. This only reads the files, and never changes them.
 - **Events**: the processes, libraries, connections and files that come and go, one after the
   other.
 
