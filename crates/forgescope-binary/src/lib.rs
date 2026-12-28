@@ -11,12 +11,16 @@ mod abilities;
 mod code;
 mod imports;
 mod symbols;
+mod texts;
 mod unwind;
+mod uses;
 
 pub use abilities::Ability;
 pub use code::{Instruction, decode, ending_at};
 pub use symbols::{NamedFunction, Symbols, SymbolsError};
+pub use texts::{FoundText, Text};
 pub use unwind::Frame;
+pub use uses::{Use, UseKind};
 
 use object::read::{ExportTarget, NameOrOrdinal};
 use object::{Architecture, Object, ObjectSection, SectionFlags, elf, pe};
@@ -432,6 +436,30 @@ pub mod tests {
     }
 
     #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn the_way_from_a_text_to_its_code_is_found() {
+        let data = own_file();
+        let binary = Binary::parse(&data).unwrap();
+        let texts = binary.texts(&data);
+        // This is a part of the error message in `parse`.
+        let part = "files are not supported";
+        let text = binary.find_texts(&data, &texts, part).next().unwrap();
+        let (uses, _) = binary.uses_of_text(&data, &text);
+        assert!(!uses.is_empty());
+
+        let read = binary
+            .imports
+            .iter()
+            .find(|import| import.name == "ReadFile");
+        let pointer = read.unwrap().rva.unwrap();
+        let (uses, _) = binary.uses(&data, pointer..pointer + 1);
+        assert!(
+            uses.iter().any(|used| used.kind == UseKind::Calls),
+            "{uses:?}"
+        );
+    }
+
+    #[test]
     fn damaged_files_do_not_panic() {
         assert!(Binary::parse(b"").is_err());
         assert!(Binary::parse(b"MZ").is_err());
@@ -448,6 +476,8 @@ pub mod tests {
                 binary.code_around(binary.entry);
                 binary.code_at(&damaged, binary.entry);
                 binary.abilities();
+                binary.texts(&damaged);
+                binary.uses(&damaged, binary.entry..binary.entry + 1);
             }
             damaged[index] = original;
         }
