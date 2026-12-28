@@ -2,6 +2,7 @@
 
 mod locate;
 mod monitor;
+mod network;
 mod report;
 
 use std::error::Error;
@@ -50,6 +51,14 @@ enum Command {
         /// program stops it
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         count: Option<u32>,
+        /// Also report network connections that are opened or closed
+        #[arg(long)]
+        connections: bool,
+    },
+    /// List the network connections of a program
+    Connections {
+        /// A pid for one process, or a name for all processes that have it
+        target: String,
     },
     /// List the programs and libraries that are loaded in a process
     Modules { target: String },
@@ -125,7 +134,9 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             target,
             interval,
             count,
-        } => monitor::monitor(&target, interval, count, cancel, out),
+            connections,
+        } => monitor::monitor(&target, interval, count, connections, cancel, out),
+        Command::Connections { target } => network::connections(&target, out),
         Command::Modules { target } => modules(&open(&target)?, out),
         Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
         Command::Read {

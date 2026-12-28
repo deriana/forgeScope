@@ -31,6 +31,19 @@ It also reports processes that start, and libraries that are loaded or unloaded.
 the whole computer. RAM is what no other program shares, as in the Task Manager, and PRIVATE
 also counts what was swapped out.
 
+### Who is it talking to?
+
+```console
+> forgescope connections chat.exe
+    PID  PROTOCOL STATE       LOCAL               REMOTE
+   9120  TCP      connected   192.168.1.20:50114  203.0.113.7:443
+   9120  TCP      listening   127.0.0.1:6463      -
+   9184  UDP      open        0.0.0.0:57810       -
+```
+
+`forgescope monitor chat.exe --connections` reports the ones that open or close meanwhile.
+The addresses in this example are made up.
+
 ### Who changes this value?
 
 A game stores the health of the player at `0x1a6940a5430`. Who changes it?
@@ -71,6 +84,7 @@ Function game::hit of game.exe, 12 instructions
 |---|---|
 | `forgescope ps [filter]` | List processes |
 | `forgescope monitor <program>` | Follow CPU, memory, threads and libraries |
+| `forgescope connections <program>` | List network connections |
 | `forgescope modules <process>` | List loaded programs and libraries |
 | `forgescope regions <process> [--at <address>]` | List memory regions |
 | `forgescope read <process> <address> [length]` | Show bytes in memory |
@@ -78,8 +92,8 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope code <process> <address>` | Show the machine code around an address |
 | `forgescope binary <file>` | Inspect a PE or ELF file |
 
-A process is a pid or an exact name. For `monitor`, a name stands for all processes that have
-it, now or later. An address is `0x1f0010` or `game.exe+0x18a4`.
+A process is a pid or an exact name. For `monitor` and `connections`, a name stands for all
+processes that have it. An address is `0x1f0010` or `game.exe+0x18a4`.
 `monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
 lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
 `watch --export findings.json` saves the result for other programs, in a
@@ -103,7 +117,7 @@ cargo test --workspace
 |---|---|---|
 | Inspect PE and ELF files | Tested | Expected to work, not tested yet |
 | Processes, regions, memory | Tested | Not yet |
-| Monitor a process | Tested | Not yet |
+| Monitor a program and its connections | Tested | Not yet |
 | Watch an address | Tested, for 64-bit programs | Not yet |
 
 Tested means that the tests pass on Windows 11 build 26300.
@@ -114,6 +128,8 @@ Tested means that the tests pass on Windows 11 build 26300.
   between two lines is missed.
 - **A program can use processes with other names,** for example for a built-in browser.
   `monitor` does not add them. `forgescope ps` shows the parent of each process.
+- **Connections are shown by address,** not by name, as looking up a name would use the network.
+  For UDP, Windows does not tell the other side. Browsers use UDP for many websites.
 - **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
   notice it, and some refuse to run then.
 - **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If

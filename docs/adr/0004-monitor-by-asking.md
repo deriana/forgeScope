@@ -15,8 +15,8 @@ Status: accepted, 2026-12-28
 
 ## Decision
 
-The third for stage 1. Stage 2 needs events for files and connections, and gets a decision of
-its own.
+The third for stage 1. Stage 2 gets decisions of its own, such as
+[0005](0005-connections-from-the-tables-of-windows.md) for connections.
 
 - CPU time is a share of all CPUs, so 100% is the whole computer.
 - RAM is the private working set. The normal one includes libraries that other processes share,

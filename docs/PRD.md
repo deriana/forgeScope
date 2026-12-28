@@ -62,15 +62,17 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-018 | Follow a program that consists of several processes, such as a browser | Should | Done, for processes with the same name |
 | PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
 | PR-020 | Report the files that a process opens | Should | Planned, stage 2 |
-| PR-021 | Report the network connections of a process | Should | Planned, stage 2 |
+| PR-021 | Report the network connections of a process | Should | Done, without the other side of UDP |
 | PR-022 | Show all of this in a window | Could | Planned, stage 3 |
 
 ## Stages
 
 1. **Follow the resources.** `forgescope monitor`, by asking Windows at a fixed interval. See
    [decision 0004](adr/0004-monitor-by-asking.md).
-2. **Follow files and network.** Event Tracing for Windows (ETW) reports each event, but usually
-   requires administrator rights. This needs an experiment and a decision record first.
+2. **Follow files and network.** Connections come from tables that every user can read. See
+   [decision 0005](adr/0005-connections-from-the-tables-of-windows.md). For files, Event Tracing
+   for Windows (ETW) reports each event, but usually requires administrator rights. This needs
+   an experiment and a decision record first.
 3. **A window**, once the first two are stable. It uses the same crates as the command line.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not

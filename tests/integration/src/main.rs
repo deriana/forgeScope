@@ -5,6 +5,7 @@
 
 use std::hint::black_box;
 use std::io::{BufRead, stdin};
+use std::net::TcpStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -106,6 +107,7 @@ mod library {
 fn main() {
     let mut memory = Vec::new();
     let mut library = 0;
+    let mut connection = None;
     let mut player = Box::new(Player {
         experience: 1200,
         gold: 350,
@@ -128,10 +130,14 @@ fn main() {
             "allocate" => memory.push(vec![1u8; 64 << 20]),
             "library" => library = library::load(),
             "unload" => library::unload(library),
+            "disconnect" => connection = None,
             "exit" => return,
-            other => panic!("unknown command: {other}"),
+            other => match other.strip_prefix("connect ") {
+                Some(address) => connection = TcpStream::connect(address).ok(),
+                None => panic!("unknown command: {other}"),
+            },
         }
         println!("{}", player.health);
     }
-    black_box((player, memory));
+    black_box((player, memory, connection));
 }

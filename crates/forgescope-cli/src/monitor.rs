@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use forgescope_process::{Error, Module, Process, cpu_count, list};
+use forgescope_process::{Error, Module, Process, Socket, cpu_count, list, sockets};
 
-use crate::{Result, clean, name_of};
+use crate::{Result, clean, name_of, network};
 
 /// How long it takes at most to notice that the user cancelled.
 const POLL: Duration = Duration::from_millis(100);
@@ -85,6 +85,8 @@ struct Counts {
     exited: u32,
     loaded: usize,
     unloaded: usize,
+    opened: usize,
+    closed: usize,
 }
 
 struct Group {
@@ -94,6 +96,10 @@ struct Group {
     members: Vec<Member>,
     /// Processes that cannot be opened. They are only mentioned once.
     skipped: HashSet<u32>,
+    /// Whether to look at the network.
+    connections: bool,
+    /// `None` until they were listed for the first time.
+    sockets: Option<HashSet<Socket>>,
     counts: Counts,
     /// Of the last process that ended.
     exit_code: Option<u32>,
@@ -101,12 +107,14 @@ struct Group {
 
 impl Group {
     /// A pid stands for one process, and a name for all that have it.
-    fn new(target: &str) -> Result<Self> {
+    fn new(target: &str, connections: bool) -> Result<Self> {
         let mut group = Self {
             name: clean(target),
             by_name: true,
             members: Vec::new(),
             skipped: HashSet::new(),
+            connections,
+            sockets: None,
             counts: Counts::default(),
             exit_code: None,
         };
@@ -197,11 +205,7 @@ impl Group {
             let [loaded, unloaded] = member.changes();
             self.counts.loaded += loaded.len();
             self.counts.unloaded += unloaded.len();
-            let owner = if plural {
-                format!(" (process {pid})")
-            } else {
-                String::new()
-            };
+            let owner = owner(pid, plural);
             for (label, modules) in [("loaded  ", loaded), ("unloaded", unloaded)] {
                 for module in modules {
                     let path = clean(&module.path.to_string_lossy());
@@ -210,7 +214,43 @@ impl Group {
             }
             true
         });
-        failure.map_or(Ok(totals), |error| Err(error.into()))
+        if let Some(error) = failure {
+            return Err(error.into());
+        }
+        if self.connections {
+            self.follow_connections(events)?;
+        }
+        Ok(totals)
+    }
+
+    fn follow_connections(&mut self, events: &mut Vec<String>) -> Result<()> {
+        let mut now = HashSet::new();
+        for socket in sockets()? {
+            let is_ours = self.members.iter().any(|m| m.process.pid() == socket.pid);
+            if is_ours && network::describe(&socket).is_some() {
+                now.insert(socket);
+            }
+        }
+        // Those that were already there are not news.
+        if let Some(before) = self.sockets.replace(now.clone()) {
+            let plural = self.is_plural();
+            let mut report = |label: &str, changed: Vec<Socket>| {
+                for socket in &changed {
+                    let what = network::describe(socket).unwrap_or_default();
+                    let owner = owner(socket.pid, plural);
+                    events.push(format!("{label} {what}{owner}"));
+                }
+                changed.len()
+            };
+            let sorted = |a: &HashSet<Socket>, b: &HashSet<Socket>| {
+                let mut only: Vec<Socket> = a.difference(b).copied().collect();
+                only.sort();
+                only
+            };
+            self.counts.opened += report("opened  ", sorted(&now, &before));
+            self.counts.closed += report("closed  ", sorted(&before, &now));
+        }
+        Ok(())
     }
 
     /// Returns `false` if the user cancelled. The end of all processes ends the
@@ -234,11 +274,12 @@ pub fn monitor(
     target: &str,
     interval: Duration,
     count: Option<u32>,
+    connections: bool,
     cancel: &AtomicBool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let cpus = cpu_count();
-    let mut group = Group::new(target)?;
+    let mut group = Group::new(target, connections)?;
     let mut events = Vec::new();
     let start = Instant::now();
     let first = group.update(&mut events)?;
@@ -315,6 +356,13 @@ pub fn monitor(
             counts.unloaded
         )?;
     }
+    if connections && lines > 1 {
+        writeln!(
+            out,
+            "{} network connections opened and {} closed.",
+            counts.opened, counts.closed
+        )?;
+    }
     if group.is_plural() {
         writeln!(
             out,
@@ -367,6 +415,15 @@ fn mebibytes(bytes: Option<u64>) -> String {
     bytes.map_or("-".into(), |bytes| {
         format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20))
     })
+}
+
+/// Names the process if there are several.
+fn owner(pid: u32, plural: bool) -> String {
+    if plural {
+        format!(" (process {pid})")
+    } else {
+        String::new()
+    }
 }
 
 fn with_code(code: Option<u32>) -> String {

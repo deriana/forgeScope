@@ -4,6 +4,7 @@ mod common;
 
 use std::fs;
 use std::io::{self, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -424,6 +425,62 @@ fn monitoring_ends_when_nothing_is_left() {
 }
 
 #[test]
+fn connections_are_listed() {
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    let output = execute(&["connections", &pid], None).unwrap();
+    assert_eq!(
+        output,
+        format!("{NAME} has no network connections right now.\n")
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = listener.local_addr().unwrap().to_string();
+    fixture.send(&format!("connect {server}"));
+    fixture.answer();
+    let output = execute(&["connections", &pid], None).unwrap();
+    let rows: Vec<Vec<&str>> = output
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(rows.len(), 2, "{output}");
+    assert_eq!(rows[1][..3], [&pid[..], "TCP", "connected"], "{output}");
+    assert_eq!(rows[1][4], server, "{output}");
+}
+
+#[test]
+fn monitoring_reports_connections_only_if_asked() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = listener.local_addr().unwrap().to_string();
+    for asked in [true, false] {
+        let mut fixture = Fixture::start();
+        let pid = fixture.pid().to_string();
+        let output = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let pause = || std::thread::sleep(std::time::Duration::from_millis(400));
+                pause();
+                fixture.send(&format!("connect {server}"));
+                fixture.answer();
+                pause();
+                fixture.send("disconnect");
+                fixture.answer();
+            });
+            let mut args = vec!["monitor", &pid, "--interval", "0.1", "--count", "15"];
+            args.extend(asked.then_some("--connections"));
+            execute(&args, None).unwrap()
+        });
+        let times = usize::from(asked);
+        for text in [
+            &format!("opened   TCP to {server}\n"),
+            &format!("closed   TCP to {server}\n"),
+            "\n1 network connections opened and 1 closed.\n",
+        ] {
+            assert_eq!(output.matches(text).count(), times, "{text}{output}");
+        }
+    }
+}
+
+#[test]
 fn monitoring_ends_with_the_process() {
     let mut fixture = Fixture::start();
     let pid = fixture.pid().to_string();
@@ -465,6 +522,8 @@ fn mistakes_are_explained() {
     assert!(error(&["watch", &pid, "0x1001"]).contains("multiple of 4"));
     assert!(error(&["watch", &pid, "0x1000", "--count", "0"]).contains("--count"));
     assert!(error(&["monitor", "no such program"]).contains("no process named"));
+    assert!(error(&["connections", "no such program"]).contains("no process named"));
+    assert!(error(&["connections", "4294967295"]).contains("no process with pid"));
     assert!(error(&["monitor", "4"]).contains("permission denied"));
     assert!(error(&["monitor", &pid, "--interval", "0"]).contains("0.1 to 3600"));
     let heap = format!("0x{:x}", fixture.health);
