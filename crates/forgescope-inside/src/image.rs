@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use forgescope_binary::{
-    Ability, Binary, CodeRange, FoundText, Instruction, Section, Symbol, Symbols, Text, Use,
+    Ability, Binary, Block, CodeRange, FoundText, Instruction, Section, Symbol, Symbols, Text, Use,
     UseKind,
 };
 use forgescope_monitor::clean;
@@ -93,6 +93,8 @@ pub struct Code {
     pub note: Note,
     pub is_function: bool,
     pub lines: Vec<CodeLine>,
+    /// The steps that it consists of, whose code are indexes in `lines`.
+    pub blocks: Vec<Block>,
     /// What it uses, each once, in the order of the code.
     pub links: Vec<Link>,
 }
@@ -429,6 +431,7 @@ impl Image {
                 None => links.push(link),
             }
         }
+        let blocks = self.binary.blocks(&self.data, &code);
         let lines = code.into_iter().map(|instruction| {
             let bytes: Vec<String> = instruction
                 .bytes
@@ -475,6 +478,7 @@ impl Image {
             note,
             is_function: range.exact,
             lines,
+            blocks,
             links,
         })
     }

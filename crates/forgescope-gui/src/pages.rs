@@ -11,14 +11,17 @@ use forgescope_monitor::clean;
 
 use crate::inside::All;
 use crate::inside::{
-    Code, Contents, Edit, FoundTexts, Inside, Origin, Page, ProgramFile, Uses, Wanted, name,
+    Code, Contents, Edit, FoundTexts, Inside, Origin, Page, ProgramFile, Uses, View, Wanted, name,
 };
-use crate::{relations, style};
+use crate::{flow, relations, style};
 
 /// What the user wants to do. It is done after drawing.
 pub enum Action {
     Show(u64),
     ShowRaw,
+    ShowFlow,
+    /// The machine code at a position.
+    ShowRawAt(u64),
     ListCallers,
     Open(Page),
     OpenProgram,
@@ -213,12 +216,16 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
                     action = Some(Action::Show(binary.entry));
                 }
                 ui.separator();
-                ui.selectable_value(&mut inside.is_raw, false, "Map");
-                let raw = ui.selectable_value(&mut inside.is_raw, true, "Machine code");
+                let view = &mut inside.view;
+                ui.selectable_value(view, View::Map, "Map")
+                    .on_hover_text("Who uses this function, and what it uses.");
+                ui.selectable_value(view, View::Flow, "Flow")
+                    .on_hover_text("What it does first, where it decides, and what repeats.");
+                let raw = ui.selectable_value(view, View::MachineCode, "Machine code");
                 if raw.clicked() {
                     inside.is_new = true;
                 }
-                if inside.is_raw {
+                if inside.view == View::MachineCode {
                     let field = TextEdit::singleline(position)
                         .hint_text("Go to 0x18a4")
                         .desired_width(110.0);
@@ -234,16 +241,25 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
             if let Some(problem) = &inside.problem {
                 ui.colored_label(ui.visuals().warn_fg_color, problem);
             }
-            let is_new = inside.is_raw && std::mem::take(&mut inside.is_new);
+            let is_new = inside.view == View::MachineCode && std::mem::take(&mut inside.is_new);
             if let Some(shown) = &inside.code {
                 let callers = inside.callers.as_ref();
-                heading(ui, shown, callers, &mut inside.edit, &mut action);
-                if inside.is_raw {
-                    code(ui, shown, is_new, &mut action);
-                } else {
-                    let notes = contents.notes.as_ref().ok();
-                    let is_beginning = shown.start == binary.entry;
-                    relations::draw(ui, shown, callers, notes, is_beginning, &mut action);
+                heading(
+                    ui,
+                    shown,
+                    inside.view,
+                    callers,
+                    &mut inside.edit,
+                    &mut action,
+                );
+                match inside.view {
+                    View::Map => {
+                        let notes = contents.notes.as_ref().ok();
+                        let is_beginning = shown.start == binary.entry;
+                        relations::draw(ui, shown, callers, notes, is_beginning, &mut action);
+                    }
+                    View::Flow => flow::draw(ui, shown, &mut inside.drawing, &mut action),
+                    View::MachineCode => code(ui, shown, is_new, &mut action),
                 }
             } else if binary.entry != 0
                 && inside.problem.is_none()
@@ -257,9 +273,14 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
     match action {
         Some(Action::Show(rva)) => inside.go_to(rva),
         Some(Action::ShowRaw) => {
-            inside.is_raw = true;
+            inside.view = View::MachineCode;
             inside.is_new = true;
         }
+        Some(Action::ShowRawAt(rva)) => {
+            inside.view = View::MachineCode;
+            inside.go_to(rva);
+        }
+        Some(Action::ShowFlow) => inside.view = View::Flow,
         Some(Action::ListCallers) => {
             if let Some(code) = &inside.code {
                 let wanted = Wanted::Place(code.start);
@@ -621,6 +642,7 @@ fn uses(ui: &mut Ui, uses: &Uses, notes: Option<&All>, action: &mut Option<Actio
 fn heading(
     ui: &mut Ui,
     code: &Code,
+    view: View,
     callers: Option<&Uses>,
     edit: &mut Option<Edit>,
     action: &mut Option<Action>,
@@ -641,7 +663,10 @@ fn heading(
             *action = Some(Action::StartEdit);
         }
     });
-    ui.weak(relations::summary(code, callers));
+    ui.weak(match view {
+        View::Flow => flow::summary(code),
+        View::Map | View::MachineCode => relations::summary(code, callers),
+    });
     let Some(edit) = edit else {
         if !code.note.text.is_empty() {
             ui.colored_label(style::ORANGE, clean(&code.note.text));

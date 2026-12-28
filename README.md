@@ -22,7 +22,8 @@ time, and below that:
   to the folders whose files it has open. Click on one of them for the details.
 - **Inside**: the files of the program, with those of Windows kept apart. **Start** tells in plain
   words what a file could do. Click on that to see why. **Explore** shows one function as a map,
-  with who uses it on the left and what it uses on the right. Every box leads further, and the
+  with who uses it on the left and what it uses on the right. Every box leads further. **Flow**
+  shows the steps of that function from top to bottom, where it decides and what repeats, and the
   machine code is one click away. Search a message under **Texts** to find the code that uses it.
   Own names and notes are saved in `Documents\ForgeScope`. This never changes the files.
 - **Events**: the processes, libraries, connections and files that come and go, one after the

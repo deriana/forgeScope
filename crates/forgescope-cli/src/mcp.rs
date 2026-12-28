@@ -15,6 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use forgescope_binary::UseKind;
+use forgescope_inside::steps::Step;
 use forgescope_inside::structure::{About, Function, Options, describe, full_name, hex};
 use forgescope_inside::{Contents, Image, Uses, Wanted, parse};
 use forgescope_monitor::{Event, Follow, Monitor, clean};
@@ -48,7 +49,7 @@ const LONGEST_LOOK: u32 = 30;
 
 const INSTRUCTIONS: &str = "ForgeScope shows what a running Windows program does and how it is built. It only reads: it changes neither programs nor files.
 
-Where to start: `list_programs`, then `describe_program`. It returns the paths of the files that the other tools need. `inspect_file` tells what a file could do. To find the code behind something on the screen, use `find_uses` with that text, and then `show_function` to follow the calls. `find_uses` with an import, such as WriteFile, tells where the program does that.
+Where to start: `list_programs`, then `describe_program`. It returns the paths of the files that the other tools need. `inspect_file` tells what a file could do. To find the code behind something on the screen, use `find_uses` with that text, and then `show_function` to follow the calls. Its `steps` tell under which condition something happens. `find_uses` with an import, such as WriteFile, tells where the program does that.
 
 An RVA is the distance from the start of a file in memory. It stays the same for the same file. Abilities come from imported functions, so they tell what a program could do, and not what it did.
 
@@ -399,6 +400,12 @@ impl Server {
             });
             found["machine_code"] = lines.collect();
         }
+        if wanted.steps {
+            let steps = code.blocks.iter().take(MOST_LINES);
+            let steps = steps.map(|block| to_json(&Step::new(&code, block)));
+            found["steps_total"] = code.blocks.len().into();
+            found["steps"] = steps.collect::<Result<Value, String>>()?;
+        }
         Ok(found)
     }
 }
@@ -584,6 +591,8 @@ struct Shown {
     rva: Option<String>,
     #[serde(default)]
     machine_code: bool,
+    #[serde(default)]
+    steps: bool,
 }
 
 /// What the AI is told about each tool.
@@ -688,6 +697,7 @@ fn tools() -> Vec<Value> {
             json!({
                 "file": file(),
                 "rva": rva("Any position in the function. Without it, this is where the file begins to run"),
+                "steps": switch("Also return what happens in which order: the steps, the conditions between them, and what repeats. `yes` and `no` in `next` answer the condition of the step"),
                 "machine_code": switch("Also return all instructions. Only ask for it if the rest is not enough"),
             }),
         ),
@@ -850,7 +860,7 @@ mod tests {
             json!({"file": file, "rva": place["function"]}),
         );
         assert_eq!(function["rva"], place["function"]);
-        assert!(function["machine_code"].is_null());
+        assert!(function["machine_code"].is_null() && function["steps"].is_null());
 
         let list = json!({"file": file, "kind": "imports", "part": "!writefile"});
         let import = &found("list_functions", list)["functions"][0]["name"];
@@ -858,9 +868,12 @@ mod tests {
         assert_eq!(uses[0]["of"], *import);
         assert_ne!(uses[0]["total"], 0);
 
-        let shown = json!({"file": file, "machine_code": true});
+        let shown = json!({"file": file, "machine_code": true, "steps": true});
         let beginning = found("show_function", shown);
         assert_eq!(beginning["rva"], about["entry"]);
         assert!(beginning["machine_code"].as_array().unwrap().len() > 2);
+        assert_eq!(beginning["steps"][0]["rva"], about["entry"]);
+        assert_eq!(beginning["steps"][0]["is_reached"], true);
+        assert_ne!(beginning["steps_total"], 0);
     }
 }

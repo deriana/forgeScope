@@ -11,6 +11,17 @@ pub use forgescope_inside::{
 use forgescope_inside::{Image, parse, sort};
 
 use crate::app::Repaint;
+use crate::flow::Drawing;
+
+/// The ways to look at a function, from the outside to the inside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// Who uses it, and what it uses.
+    Map,
+    /// Its steps.
+    Flow,
+    MachineCode,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -63,8 +74,9 @@ pub struct Inside {
     pub code: Option<Code>,
     /// Who uses the function in `code`. `None` while that is searched.
     pub callers: Option<Uses>,
-    /// Whether the machine code is shown instead of the map.
-    pub is_raw: bool,
+    /// How the function is shown.
+    pub view: View,
+    pub drawing: Drawing,
     /// The ability whose functions are listed.
     pub ability: Option<usize>,
     /// Whether the own functions are listed instead of the imported ones.
@@ -153,7 +165,8 @@ impl Inside {
             contents: None,
             code: None,
             callers: None,
-            is_raw: false,
+            view: View::Map,
+            drawing: Drawing::default(),
             ability: None,
             shows_exports: false,
             problem: None,
@@ -312,6 +325,7 @@ impl Inside {
                                 let _ = self.requests.send(Request::Callers(code.start));
                             }
                             self.code = Some(code);
+                            self.drawing.forget();
                             self.is_new = true;
                         }
                         None => {
@@ -353,6 +367,7 @@ impl Inside {
                             contents.notes = Ok(all);
                         }
                         self.code = code;
+                        self.drawing.forget();
                     }
                     Err(problem) => {
                         if let Some(edit) = &mut self.edit {

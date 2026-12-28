@@ -300,7 +300,7 @@ fn center_box(ui: &Ui, place: Rect, code: &Code, action: &mut Option<Action>) {
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(&title);
     if response.clicked() {
-        *action = Some(Action::ShowRaw);
+        *action = Some(Action::ShowFlow);
     }
     let visuals = ui.visuals();
     let painter = ui.painter();
@@ -309,11 +309,11 @@ fn center_box(ui: &Ui, place: Rect, code: &Code, action: &mut Option<Action>) {
     let stroke = Stroke::new(1.5_f32, visuals.hyperlink_color);
     painter.rect_stroke(place, corners, stroke, StrokeKind::Inside);
     let (strong, weak) = (visuals.strong_text_color(), visuals.weak_text_color());
-    let steps = format!("{} instructions", code.lines.len());
+    let size = format!("{} instructions", code.lines.len());
     for (text, size, color, y) in [
         (title.as_str(), 14.0, strong, 13.0),
-        (&steps, 12.0, weak, 34.0),
-        ("Show the code", 12.0, visuals.hyperlink_color, 52.0),
+        (&size, 12.0, weak, 34.0),
+        ("Show its steps", 12.0, visuals.hyperlink_color, 52.0),
     ] {
         let text = map::fit(painter, text, size, color, place.width() - 16.0);
         let x = place.center().x - text.size().x / 2.0;
@@ -348,6 +348,7 @@ mod tests {
             note: Note::default(),
             is_function: true,
             lines: Vec::new(),
+            blocks: Vec::new(),
             links,
         }
     }

@@ -262,6 +262,26 @@ fn the_files_of_a_program_can_be_explored() {
     window.click("Back");
     window.see("Windows starts the file here.");
 
+    window.click("Flow");
+    window.see("1 step, ");
+    window.click("goes on in __scrt_common_main_seh");
+    window.see(" loops");
+    window.see("calls __scrt_initialize_crt");
+    window.click("Back");
+    window.see("1 step, ");
+    window.click("calls __security_init_cookie");
+    window.see("1 decision, ");
+    window.click("Instructions");
+    window.see("mov ");
+    window.click("Whole");
+    window.click("Top");
+    // A step leads to its machine code.
+    window.click("if ");
+    window.see("All positions are RVAs.");
+    window.click("Back");
+    window.click("Back");
+    window.see("mainCRTStartup");
+
     window.click("Machine code");
     window.see("All positions are RVAs.");
     window.click("call 0x");

@@ -22,8 +22,8 @@ Most of the files belong to Windows and say little about the program.
 
 ## Consequences
 
-- The map does not show the order of the calls, or under which condition they happen. Only the
-  machine code tells that.
+- The map does not show the order of the calls, or under which condition they happen. Its
+  steps tell that. See [decision 0013](0013-show-the-steps-of-a-function.md).
 - The folder is a guess. A driver in the folder of Windows counts as a file of Windows.
 - Where the file does not say how long a function is, it ends at the first instruction that nothing
   leads behind. This can be too early if a jump uses a table.

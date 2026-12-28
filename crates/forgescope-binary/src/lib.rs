@@ -9,6 +9,7 @@
 
 mod abilities;
 mod code;
+mod flow;
 mod imports;
 mod symbols;
 mod texts;
@@ -17,6 +18,7 @@ mod uses;
 
 pub use abilities::Ability;
 pub use code::{Instruction, decode, ending_at};
+pub use flow::{Block, Edge, Exit, Flow, Way};
 pub use symbols::{NamedFunction, Symbols, SymbolsError};
 pub use texts::{FoundText, Text};
 pub use unwind::Frame;

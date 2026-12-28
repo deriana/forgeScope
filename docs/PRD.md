@@ -83,6 +83,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-035 | Show a function as a map of who uses it and what it uses, and machine code only if asked for | Should | Done, up to 12 callers and 40 used things |
 | PR-036 | Describe how a program is built in one file that an AI understands without anything else | Should | Done, with the most telling functions |
 | PR-037 | Let an AI look at programs with the Model Context Protocol, only to read | Should | Done, tried with own requests and not with an AI yet |
+| PR-038 | Show the steps of a function, with its decisions and loops | Should | Done, for x86, up to 300 steps |
 | PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
 | PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
 | PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
@@ -101,7 +102,8 @@ who debug their own programs may find it useful too, which is an assumption.
    the running program. See [decision 0009](adr/0009-look-inside-of-files-in-the-window.md).
 5. **Find the way.** From an import or a text to the code that uses it, with own notes. See
    [decision 0010](adr/0010-search-uses-and-keep-notes.md). How it is shown is in
-   [decision 0011](adr/0011-show-functions-as-a-map.md).
+   [decision 0011](adr/0011-show-functions-as-a-map.md) and
+   [decision 0013](adr/0013-show-the-steps-of-a-function.md).
 6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The CI

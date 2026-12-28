@@ -1,6 +1,8 @@
 //! Decodes x86 machine code.
 
-use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter, OpKind};
+use iced_x86::{Code, Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter, OpKind};
+
+use crate::Flow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instruction {
@@ -8,6 +10,8 @@ pub struct Instruction {
     pub bytes: Vec<u8>,
     pub text: String,
     pub is_call: bool,
+    /// What the CPU does afterwards.
+    pub flow: Flow,
     /// Copies or fills memory in a loop of its own, such as `rep movsb`.
     pub repeats: bool,
     /// Where a call or jump leads to, unless that is only known while it runs.
@@ -55,6 +59,7 @@ pub fn decode(bytes: &[u8], address: u64, is_64: bool) -> Vec<Instruction> {
                     instruction.flow_control(),
                     FlowControl::Call | FlowControl::IndirectCall
                 ),
+                flow: flow(&instruction),
                 repeats: instruction.is_string_instruction()
                     && (instruction.has_rep_prefix() || instruction.has_repne_prefix()),
                 target: matches!(
@@ -72,13 +77,29 @@ pub fn decode(bytes: &[u8], address: u64, is_64: bool) -> Vec<Instruction> {
         .collect()
 }
 
+fn flow(instruction: &iced_x86::Instruction) -> Flow {
+    /// Ends a Windows program at once.
+    const FAST_FAIL: u8 = 0x29;
+    match instruction.flow_control() {
+        FlowControl::ConditionalBranch => Flow::Branch,
+        FlowControl::UnconditionalBranch | FlowControl::IndirectBranch => Flow::Jump,
+        FlowControl::Return => Flow::Return,
+        FlowControl::Exception => Flow::Stop,
+        FlowControl::Interrupt => match instruction.code() {
+            Code::Int3 => Flow::Stop,
+            Code::Int_imm8 if instruction.immediate8() == FAST_FAIL => Flow::Stop,
+            _ => Flow::Next,
+        },
+        _ => Flow::Next,
+    }
+}
+
 /// The number of instructions up to the one after which the CPU never goes on,
 /// unless an earlier jump leads behind it.
 pub fn len_of_function(code: &[Instruction]) -> usize {
     let mut farthest = 0;
     for (index, instruction) in code.iter().enumerate() {
-        let name = instruction.text.split(' ').next().unwrap_or_default();
-        let is_last = matches!(name, "ret" | "jmp" | "int3" | "ud2");
+        let is_last = !matches!(instruction.flow, Flow::Next | Flow::Branch);
         if is_last && farthest < instruction.end() {
             return index + 1;
         }

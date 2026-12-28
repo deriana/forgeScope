@@ -6,10 +6,12 @@
 //! and passes on what the user does.
 
 mod app;
+mod flow;
 mod graph;
 mod groups;
 mod icon;
 mod inside;
+mod layout;
 mod map;
 mod pages;
 mod recording;
