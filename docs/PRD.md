@@ -57,8 +57,8 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-013 | Export the findings in a versioned format | Must | Done |
 | PR-014 | Show function names from debug symbols | Should | Done, from PDB files |
 | PR-015 | Inspect processes on Linux | Should | Planned |
-| PR-016 | Follow the CPU time, memory, threads and handles of a process | Must | Planned, stage 1 |
-| PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Planned, stage 1 |
+| PR-016 | Follow the CPU time, memory, threads and handles of a process | Must | Done |
+| PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Done |
 | PR-018 | Follow a program that consists of several processes, such as a browser | Should | Planned, stage 1 |
 | PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
 | PR-020 | Report the files that a process opens | Should | Planned, stage 2 |
@@ -67,7 +67,8 @@ who debug their own programs may find it useful too, which is an assumption.
 
 ## Stages
 
-1. **Follow the resources.** `forgescope monitor`, by asking Windows at a fixed interval.
+1. **Follow the resources.** `forgescope monitor`, by asking Windows at a fixed interval. See
+   [decision 0004](adr/0004-monitor-by-asking.md).
 2. **Follow files and network.** Event Tracing for Windows (ETW) reports each event, but usually
    requires administrator rights. This needs an experiment and a decision record first.
 3. **A window**, once the first two are stable. It uses the same crates as the command line.

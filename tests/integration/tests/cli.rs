@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::Parser;
 use common::{Fixture, NAME};
@@ -322,6 +322,67 @@ fn processes_modules_and_files_are_listed() {
 }
 
 #[test]
+fn monitoring_shows_changes() {
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    let args = ["monitor", &pid, "--interval", "0.1", "--count", "15"];
+    let commands = ["allocate", "library", "work", "unload"].as_slice();
+    let output = execute(&args, Some((&mut fixture, commands))).unwrap();
+    let title = format!("Monitoring {NAME}, process {pid}, with ");
+    assert!(output.starts_with(&title), "{output}");
+
+    let lines: Vec<Vec<&str>> = output
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|line| line.get(1) == Some(&"s") && line.len() == 9)
+        .collect();
+    assert_eq!(lines.len(), 15, "{output}");
+    assert_eq!(lines[0][2], "-", "nothing to compare with yet");
+    let busy = |line: &&Vec<&str>| line[2].trim_end_matches('%').parse::<f64>().unwrap() > 0.0;
+    assert!(lines[1..].iter().any(|line| busy(&line)), "{output}");
+    let ram = |line: &Vec<&str>| line[3].parse::<f64>().unwrap();
+    assert!(ram(&lines[14]) - ram(&lines[0]) > 60.0, "{output}");
+
+    for label in ["loaded", "unloaded"] {
+        let libraries = fields(&output, &format!("{label} "));
+        // It can bring others with it that it needs itself.
+        let expected = |path: &&&str| path.to_lowercase().ends_with(r"\version.dll");
+        assert_eq!(libraries.iter().filter(expected).count(), 1, "{output}");
+    }
+    assert!(output.contains("Stopped after "), "{output}");
+}
+
+#[test]
+fn monitoring_ends_with_the_process() {
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    // It does not wait for the next line.
+    let args = ["monitor", &pid, "--interval", "3600"];
+    let output = execute(&args, Some((&mut fixture, &["exit"]))).unwrap();
+    assert!(output.contains("has exited with code 0 after"), "{output}");
+}
+
+#[test]
+fn monitoring_can_be_cancelled() {
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    let cli = Cli::try_parse_from(["forgescope", "monitor", &pid]).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut text = Vec::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        run(cli, &mut text, &cancel).unwrap();
+    });
+    let output = String::from_utf8(text).unwrap();
+    assert!(output.contains("Cancelled after "), "{output}");
+    fixture.send("hit");
+    assert_eq!(fixture.answer(), 1330);
+}
+
+#[test]
 fn mistakes_are_explained() {
     let fixture = Fixture::start();
     let pid = fixture.pid().to_string();
@@ -332,6 +393,7 @@ fn mistakes_are_explained() {
     assert!(error(&["read", &pid, "0x10"]).contains("cannot be read"));
     assert!(error(&["watch", &pid, "0x1001"]).contains("multiple of 4"));
     assert!(error(&["watch", &pid, "0x1000", "--count", "0"]).contains("--count"));
+    assert!(error(&["monitor", &pid, "--interval", "0"]).contains("0.1 to 3600"));
     let heap = format!("0x{:x}", fixture.health);
     assert!(error(&["code", &pid, &heap]).contains("not in the code"));
     assert!(error(&["binary", "Cargo.toml"]).contains("not a usable"));

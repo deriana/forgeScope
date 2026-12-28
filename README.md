@@ -1,9 +1,10 @@
 # ForgeScope
 
-**Find the code behind a value.**
+**See what a program is doing, and find the code behind a value.**
 
-You know where a value is in a running program. ForgeScope tells you which instruction
-changes it, which functions led there, and where that instruction is in the file on disk.
+ForgeScope follows a running program: its CPU time, its memory and the libraries it loads. And
+if you know where a value is, it tells you which instruction changes it, which functions led
+there, and where that instruction is in the file on disk.
 It only reads: it never writes to the memory of another process.
 
 > [!NOTE]
@@ -11,6 +12,24 @@ It only reads: it never writes to the memory of another process.
 > processes. See [what works where](#platforms).
 
 ## See it work
+
+### What is it doing?
+
+`console
+> forgescope monitor explorer.exe
+Monitoring explorer.exe, process 6004, with 286 modules loaded. Ctrl+C stops.
+
+     TIME     CPU          RAM      PRIVATE  THREADS  HANDLES
+    0.0 s       -    245.8 MiB    128.5 MiB       79     3820
+    1.0 s    0.6%    245.8 MiB    128.6 MiB       80     3827
+    2.0 s    0.5%    246.1 MiB    128.6 MiB       80     3828
+          loaded   C:\Windows\System32\Windows.System.Launcher.dll
+`
+
+100% CPU is the whole computer. RAM includes libraries that other processes share, and
+PRIVATE is what only this process can use.
+
+### Who changes this value?
 
 A game stores the health of the player at `0x1a6940a5430`. Who changes it?
 
@@ -49,6 +68,7 @@ Function game::hit of game.exe, 12 instructions
 | Command | What it does |
 |---|---|
 | `forgescope ps [filter]` | List processes |
+| `forgescope monitor <process>` | Follow CPU, memory, threads and libraries |
 | `forgescope modules <process>` | List loaded programs and libraries |
 | `forgescope regions <process> [--at <address>]` | List memory regions |
 | `forgescope read <process> <address> [length]` | Show bytes in memory |
@@ -57,7 +77,8 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope binary <file>` | Inspect a PE or ELF file |
 
 A process is a pid or an exact name. An address is `0x1f0010` or `game.exe+0x18a4`.
-`watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
+`monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
+lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
 `watch --export findings.json` saves the result for other programs, in a
 [documented format](docs/export-format.md).
 
@@ -79,12 +100,17 @@ cargo test --workspace
 |---|---|---|
 | Inspect PE and ELF files | Tested | Expected to work, not tested yet |
 | Processes, regions, memory | Tested | Not yet |
+| Monitor a process | Tested | Not yet |
 | Watch an address | Tested, for 64-bit programs | Not yet |
 
 Tested means that the tests pass on Windows 11 build 26300.
 
 ## Good to know
 
+- **Monitoring is harmless** to the program and can be ended at any time. What starts and ends
+  between two lines is missed.
+- **One process at a time.** Browsers and similar programs consist of many. Choose one by its
+  pid.
 - **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
   notice it, and some refuse to run then.
 - **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If
@@ -106,7 +132,8 @@ anti-cheat software, copy protection or other access controls.
 
 The process and memory layer follows the design of
 [MemForge](https://github.com/deriana/memforge), my scanner and editor for process memory.
-MemForge finds and changes values. ForgeScope explains where the changes come from.
+MemForge finds and changes values. ForgeScope shows what a program does, and where the changes
+come from.
 
 ## Documentation
 

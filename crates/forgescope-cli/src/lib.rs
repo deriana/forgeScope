@@ -1,6 +1,7 @@
 //! Command line interface of ForgeScope.
 
 mod locate;
+mod monitor;
 mod report;
 
 use std::error::Error;
@@ -8,6 +9,7 @@ use std::io::Write;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use forgescope_binary::{Binary, Symbols};
@@ -19,7 +21,7 @@ use report::Report;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
-/// Find the code behind a value.
+/// See what a program is doing, and find the code behind a value.
 ///
 /// ForgeScope only reads. Use it on programs that you own or have permission to
 /// examine.
@@ -36,6 +38,17 @@ enum Command {
     Ps {
         /// Only names that contain this text
         filter: Option<String>,
+    },
+    /// Follow the CPU, memory, threads and libraries of a process
+    Monitor {
+        target: String,
+        /// Seconds between two lines
+        #[arg(long, default_value = "1", value_name = "SECONDS", value_parser = monitor::parse_interval)]
+        interval: Duration,
+        /// Stop after this many lines. Without it, only Ctrl+C or the end of the
+        /// process stops it
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        count: Option<u32>,
     },
     /// List the programs and libraries that are loaded in a process
     Modules { target: String },
@@ -107,6 +120,15 @@ enum AccessArg {
 pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
     match cli.command {
         Command::Ps { filter } => ps(filter.as_deref().unwrap_or(""), out),
+        Command::Monitor {
+            target,
+            interval,
+            count,
+        } => {
+            let process = open(&target)?;
+            let name = name_of(&process)?.unwrap_or_else(|| "a program".into());
+            monitor::monitor(&process, &name, interval, count, cancel, out)
+        }
         Command::Modules { target } => modules(&open(&target)?, out),
         Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
         Command::Read {
@@ -174,6 +196,13 @@ fn open(target: &str) -> Result<Process> {
         [pid] => Ok(Process::open(pid)?),
         _ => Err(format!("several processes are named {target}, choose a pid: {pids:?}").into()),
     }
+}
+
+/// `None` if the process is not in the list anymore.
+fn name_of(process: &Process) -> Result<Option<String>> {
+    let listed = list()?;
+    let found = listed.iter().find(|listed| listed.pid == process.pid());
+    Ok(found.map(|listed| clean(&listed.name)))
 }
 
 /// Understands `0x1f0010` and `game.exe+0x18a4`.
@@ -306,11 +335,7 @@ fn watch_address(
     let value = || value_at(process, address, watchpoint.size());
     let first = value().ok_or_else(|| format!("0x{address:x} cannot be read"))?;
     let mut previous = Some(first);
-    let name = list()?
-        .into_iter()
-        .find(|listed| listed.pid == process.pid())
-        .map(|listed| clean(&listed.name));
-    let mut report = Report::new(process.pid(), name, watchpoint);
+    let mut report = Report::new(process.pid(), name_of(process)?, watchpoint);
     let mut locator = Locator::new(process);
     let mut failure = None;
 
