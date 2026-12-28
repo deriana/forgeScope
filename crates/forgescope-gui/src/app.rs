@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use forgescope_monitor::{Change, Follow, Monitor, Open, Result, Sample, Step, clean, with_code};
 use forgescope_process::list;
 
+use crate::debugger::Debugger;
 use crate::groups::{Folders, Groups, Kind};
 use crate::icon::Icons;
 use crate::inside::Inside;
@@ -24,6 +25,9 @@ pub const MOST_EVENTS: usize = 10_000;
 
 /// How often to look for new programs.
 const REFRESH: Duration = Duration::from_secs(3);
+
+/// How often to look whether a program that was stopped still runs.
+const SOON: Duration = Duration::from_millis(200);
 
 /// How long it takes at most to notice that the user stopped.
 const POLL: Duration = Duration::from_millis(50);
@@ -64,10 +68,11 @@ pub struct App {
     pub session: Option<Session>,
     pub icons: Icons,
     pub inside: Inside,
+    pub debugger: Debugger,
     /// For recordings.
     pub folder: PathBuf,
     interval: Duration,
-    repaint: Repaint,
+    pub repaint: Repaint,
 }
 
 impl App {
@@ -89,6 +94,7 @@ impl App {
             session: None,
             icons: Icons::new(Arc::clone(&repaint)),
             inside: Inside::new(Arc::clone(&repaint), folder.clone()),
+            debugger: Debugger::default(),
             folder,
             interval,
             repaint,
@@ -99,6 +105,10 @@ impl App {
     /// something new without a repaint.
     pub fn update(&mut self) -> Duration {
         self.inside.receive();
+        if let Some(spot) = self.debugger.receive() {
+            self.tab = Tab::Inside;
+            self.inside.follow(&spot.path, spot.rva);
+        }
         if let Some(session) = &mut self.session {
             session.receive();
             if let Some(files) = session.files.take() {
@@ -116,6 +126,9 @@ impl App {
             }
             self.listed = Some(Instant::now());
         }
+        if self.debugger.session.is_some() {
+            return SOON;
+        }
         REFRESH
     }
 
@@ -132,6 +145,7 @@ impl App {
         self.filter.clear();
         self.selected = None;
         self.inside.clear();
+        self.debugger.clear();
         self.session = Some(Session::start(
             name,
             self.follow,
@@ -141,8 +155,9 @@ impl App {
         ));
     }
 
-    /// Completes a recording before the window closes.
+    /// Completes a recording and detaches before the window closes.
     pub fn close(&mut self) {
+        self.debugger.clear();
         if let Some(mut session) = self.session.take() {
             session.stop();
             let is_writing = matches!(session.saving, Saving::Soon | Saving::Running(_));

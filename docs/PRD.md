@@ -84,9 +84,11 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-036 | Describe how a program is built in one file that an AI understands without anything else | Should | Done, with the most telling functions |
 | PR-037 | Let an AI look at programs with the Model Context Protocol, only to read | Should | Done, tried with own requests and not with an AI yet |
 | PR-038 | Show the steps of a function, with its decisions and loops | Should | Done, for x86, up to 300 steps |
-| PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
-| PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
-| PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
+| PR-039 | Stop a program at chosen code, and follow it instruction by instruction | Should | Done, up to three places, for 64-bit programs |
+| PR-040 | Show the registers, the stack and the callers of a stopped program | Should | Done, only to look at |
+| PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 7 |
+| PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 7 |
+| PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 7 |
 
 ## Stages
 
@@ -104,7 +106,9 @@ who debug their own programs may find it useful too, which is an assumption.
    [decision 0010](adr/0010-search-uses-and-keep-notes.md). How it is shown is in
    [decision 0011](adr/0011-show-functions-as-a-map.md) and
    [decision 0013](adr/0013-show-the-steps-of-a-function.md).
-6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
+6. **Stop and look.** The values at a certain place, while the program stands still. See
+   [decision 0014](adr/0014-stop-with-the-registers-of-the-cpu.md).
+7. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The CI
 passes on Windows. On Linux, one test expected a message of Windows, which is fixed but not
@@ -116,8 +120,8 @@ confirmed by another run yet.
 - Searching memory for values, which MemForge does too.
 - Following the whole computer. The user chooses a program, as everywhere else.
 - Recording the contents of files or network traffic, only that they are used and by whom.
-- A complete debugger with breakpoints in code, stepping or changing registers. Watching an
-  address is the only thing that ForgeScope attaches for.
+- Changing registers, or code to stop at. Stops use the CPU and leave the memory as it is. See
+  [decision 0014](adr/0014-stop-with-the-registers-of-the-cpu.md).
 - Kernel drivers, a decompiler, an emulator, plugins or an AI assistant of its own. Others can look
   through ForgeScope. See [decision 0012](adr/0012-describe-programs-for-an-ai.md).
 - Tools for an AI that attach a debugger, or that show or change memory.
@@ -125,7 +129,8 @@ confirmed by another run yet.
 
 ## Behavior that has to stay true
 
-- Every watchpoint is removed before detaching. See
+- A program is only stopped after the user agreed, and the window always shows how to let it go on.
+- Every watchpoint and every stop is removed before detaching, also if the window is closed. See
   [decision 0002](adr/0002-hardware-watchpoints.md).
 - An address, an RVA and a file offset are never shown without saying which one it is.
 - Files are untrusted. A damaged one leads to an error, not to a panic.

@@ -1,4 +1,11 @@
 //! Connects addresses in a process with the code in its files.
+//!
+//! `Locator` answers what is at an address, and `Halt` describes a thread that
+//! was stopped, with its registers and stack.
+
+mod halt;
+
+pub use halt::{Halt, Register, Slot, step_out, step_over};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -6,14 +13,30 @@ use std::path::PathBuf;
 
 use forgescope_binary::{Binary, CodeRange, Frame, Instruction, Symbols, decode, ending_at};
 use forgescope_debug::Hit;
+use forgescope_monitor::clean;
 use forgescope_process::{Module, Process};
-use serde::Serialize;
-
-use crate::report::Hex;
+use serde::{Serialize, Serializer};
 
 /// A `rep` instruction can be a little further than the watched bytes when the
 /// CPU stops it, because it works in blocks.
 const REP_BLOCK: u64 = 64;
+
+/// An address, RVA or offset. It is text in JSON, because many programs round
+/// large numbers there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hex(pub u64);
+
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "0x{:x}", self.0)
+    }
+}
+
+impl Serialize for Hex {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
 
 /// A position that stays the same each time the program runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -102,12 +125,12 @@ impl<'a> Locator<'a> {
             let symbols = self.file(&module)?.symbols.as_mut()?;
             let function = symbols.function_at(inside)?;
             Some(Function {
-                name: crate::clean(&function.name),
+                name: clean(&function.name),
                 offset: Hex(rva - function.start),
             })
         });
         Some(Place {
-            module: crate::clean(&module.name()),
+            module: clean(&module.name()),
             rva: Hex(rva),
             function,
         })
@@ -122,6 +145,14 @@ impl<'a> Locator<'a> {
         let start = usize::try_from(offset).ok()?;
         let end = start.checked_add(instruction.bytes.len())?;
         (data.get(start..end)? == instruction.bytes).then_some(offset)
+    }
+
+    /// Whether an instruction begins at `address`. `None` if that is not known.
+    pub fn begins_instruction(&mut self, address: u64) -> Option<bool> {
+        let code = self.code_around(address)?;
+        let mut all = code.instructions.iter();
+        // A gap can hold data, so its instructions are only a guess.
+        code.exact.then(|| all.any(|i| i.address == address))
     }
 
     pub fn code_around(&mut self, address: u64) -> Option<Code> {
@@ -145,7 +176,7 @@ impl<'a> Locator<'a> {
         }
         let name = function
             .filter(|_| range.exact)
-            .map(|function| crate::clean(&function.name));
+            .map(|function| clean(&function.name));
         let start = module.base + range.start;
         let len = usize::try_from(range.end - range.start).ok()?;
         let bytes = self.process.read(start, len).ok()?;
@@ -173,6 +204,12 @@ impl<'a> Locator<'a> {
 
     /// Where the functions that led to this one continue, nearest first.
     pub fn callers(&mut self, hit: &Hit, limit: usize) -> Vec<Place> {
+        let frames = self.frames(hit, limit).into_iter();
+        frames.map(|(_, place)| place).collect()
+    }
+
+    /// The same, with the registers that each of them will have again.
+    fn frames(&mut self, hit: &Hit, limit: usize) -> Vec<(Frame, Place)> {
         let names = [
             "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11",
             "r12", "r13", "r14", "r15",
@@ -191,7 +228,7 @@ impl<'a> Locator<'a> {
             let Some(place) = self.place_in(caller.rip, caller.rip.wrapping_sub(1)) else {
                 break;
             };
-            callers.push(place);
+            callers.push((caller.clone(), place));
             frame = caller;
         }
         callers

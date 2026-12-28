@@ -20,7 +20,7 @@ answers and know the names and notes of the user.
   do what the abilities tell, such as writing files. Next to every list is how many there are.
 - **`forgescope mcp` is a server for the Model Context Protocol.** It talks over the standard input
   and output, so it opens no port and ends together with the AI.
-- **All tools only read.** `watch` is missing, because it attaches a debugger, and so is `read`,
+- **All tools only read.** `watch` and `debug` are missing, because they attach a debugger, and so is `read`,
   because memory can contain passwords.
 - **A file has to be on this computer.** With a path such as `\\server\share`, Windows would tell
   the other side who the user is, and an AI can be talked into using one.

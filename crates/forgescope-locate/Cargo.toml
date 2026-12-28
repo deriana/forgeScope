@@ -1,0 +1,18 @@
+[package]
+name = "forgescope-locate"
+description = "Connects addresses, registers and the stack of a process with its files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+forgescope-binary.workspace = true
+forgescope-debug.workspace = true
+forgescope-monitor.workspace = true
+forgescope-process.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,11 +1,11 @@
 //! Command line interface of ForgeScope.
 
 mod files;
-mod locate;
 mod mcp;
 mod monitor;
 mod network;
 mod report;
+mod stop;
 
 use std::error::Error;
 use std::fs::File;
@@ -19,13 +19,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 use forgescope_binary::{Binary, Symbols};
 use forgescope_debug::{Access, Event, Watchpoint, watch};
 use forgescope_inside::structure::{Options, describe};
+use forgescope_locate::Locator;
 use forgescope_monitor::{Follow, clean};
 use forgescope_process::{Process, list};
 
-use locate::Locator;
 use report::Report;
 
 pub use mcp::serve;
+pub use stop::stop;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -133,6 +134,16 @@ enum Command {
         /// Save the findings in a new JSON file
         #[arg(long, value_name = "FILE")]
         export: Option<PathBuf>,
+    },
+    /// Stop a program at chosen code, and follow it step by step
+    ///
+    /// Shows the registers and the stack at each stop. The program stands still
+    /// meanwhile.
+    Debug {
+        target: String,
+        /// Where to stop, as 0x7ff61a2b18a4 or game.exe+0x18a4. Up to three
+        #[arg(required = true, num_args = 1..=3)]
+        addresses: Vec<String>,
     },
     /// Show the machine code around an address of a process
     Code {
@@ -245,6 +256,10 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
                 find()?;
             }
             Ok(())
+        }
+        Command::Debug { target, addresses } => {
+            let process = open(&target)?;
+            stop(&process, &addresses, cancel, &stop::typed_lines(), out)
         }
         Command::Code {
             target,

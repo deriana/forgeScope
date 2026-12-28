@@ -2,18 +2,19 @@
 
 use eframe::egui::{
     Align2, Button, CentralPanel, CollapsingHeader, Color32, CornerRadius, FontId, Frame, Key,
-    Label, Rect, RichText, ScrollArea, Sense, SidePanel, TextEdit, TextStyle, TextWrapMode, Ui,
-    pos2, vec2,
+    Label, Rect, RichText, ScrollArea, Sense, SidePanel, TextEdit, TextStyle, TextWrapMode,
+    TopBottomPanel, Ui, pos2, vec2,
 };
 use forgescope_binary::{Ability, Section, Symbol, UseKind};
 use forgescope_inside::imports_of;
 use forgescope_monitor::clean;
 
+use crate::debugger::Debugger;
 use crate::inside::All;
 use crate::inside::{
     Code, Contents, Edit, FoundTexts, Inside, Origin, Page, ProgramFile, Uses, View, Wanted, name,
 };
-use crate::{flow, relations, style};
+use crate::{flow, relations, stops, style};
 
 /// What the user wants to do. It is done after drawing.
 pub enum Action {
@@ -23,6 +24,8 @@ pub enum Action {
     /// The machine code at a position.
     ShowRawAt(u64),
     ListCallers,
+    /// Stops the program at a position, or not any more.
+    ToggleStop(u64),
     Open(Page),
     OpenProgram,
     Typed,
@@ -33,7 +36,8 @@ pub enum Action {
     CancelEdit,
 }
 
-pub fn draw(ui: &mut Ui, inside: &mut Inside) {
+/// `program` is the name of what is followed.
+pub fn draw(ui: &mut Ui, inside: &mut Inside, debugger: &mut Debugger, program: &str) {
     if inside.files.is_empty() {
         ui.weak("Windows does not tell which files this program consists of.");
         return;
@@ -46,7 +50,7 @@ pub fn draw(ui: &mut Ui, inside: &mut Inside) {
         .show_inside(ui, |ui| files(ui, inside));
     CentralPanel::default()
         .frame(Frame::NONE.inner_margin(vec2(10.0, 4.0)))
-        .show_inside(ui, |ui| file(ui, inside));
+        .show_inside(ui, |ui| file(ui, inside, debugger, program));
 }
 
 fn files(ui: &mut Ui, inside: &mut Inside) {
@@ -108,7 +112,7 @@ fn files(ui: &mut Ui, inside: &mut Inside) {
             }
         });
 }
-fn file(ui: &mut Ui, inside: &mut Inside) {
+fn file(ui: &mut Ui, inside: &mut Inside, debugger: &mut Debugger, program: &str) {
     let Some(path) = inside.file.clone() else {
         return;
     };
@@ -225,6 +229,20 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
                 if raw.clicked() {
                     inside.is_new = true;
                 }
+                // It is always there, so that nothing moves under the mouse
+                // when the code appears.
+                let shown = inside.code.as_ref().map(|code| code.rva);
+                let is_stop = shown.is_some_and(|rva| debugger.is_stop(&path, rva));
+                let text = if is_stop { "Remove stop" } else { "Stop here" };
+                let button = ui
+                    .add_enabled(shown.is_some(), Button::new(text).min_size(vec2(100.0, 0.0)))
+                    .on_hover_text(format!(
+                        "Let the program stand still when it gets to +0x{:x}, to see its registers and stack.",
+                        shown.unwrap_or_default()
+                    ));
+                if button.clicked() {
+                    action = shown.map(Action::ToggleStop);
+                }
                 if inside.view == View::MachineCode {
                     let field = TextEdit::singleline(position)
                         .hint_text("Go to 0x18a4")
@@ -252,6 +270,17 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
                     &mut inside.edit,
                     &mut action,
                 );
+                if let Some(session) = &debugger.session
+                    && let Some(halt) = &session.halt
+                {
+                    TopBottomPanel::bottom("values")
+                        .exact_height(stops::HEIGHT)
+                        .frame(Frame::NONE.inner_margin(vec2(0.0, 6.0)))
+                        .show_inside(ui, |ui| {
+                            let before = session.before.as_deref();
+                            stops::values(ui, halt, before, session.is_stopped());
+                        });
+                }
                 match inside.view {
                     View::Map => {
                         let notes = contents.notes.as_ref().ok();
@@ -259,7 +288,15 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
                         relations::draw(ui, shown, callers, notes, is_beginning, &mut action);
                     }
                     View::Flow => flow::draw(ui, shown, &mut inside.drawing, &mut action),
-                    View::MachineCode => code(ui, shown, is_new, &mut action),
+                    View::MachineCode => {
+                        let halt = debugger.session.as_ref().and_then(|s| s.halt.as_ref());
+                        let current = halt.and_then(|halt| {
+                            let module = halt.module().filter(|module| module.path == path)?;
+                            Some(halt.hit.rip - module.base)
+                        });
+                        let is_stop = |rva| debugger.is_stop(&path, rva);
+                        code(ui, shown, is_new, current, &is_stop, &mut action);
+                    }
                 }
             } else if binary.entry != 0
                 && inside.problem.is_none()
@@ -281,6 +318,7 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
             inside.go_to(rva);
         }
         Some(Action::ShowFlow) => inside.view = View::Flow,
+        Some(Action::ToggleStop(rva)) => debugger.toggle(program, &path, rva),
         Some(Action::ListCallers) => {
             if let Some(code) = &inside.code {
                 let wanted = Wanted::Place(code.start);
@@ -701,7 +739,15 @@ fn heading(
     });
 }
 
-fn code(ui: &mut Ui, code: &Code, is_new: bool, action: &mut Option<Action>) {
+/// `current` is where the program stands still.
+fn code(
+    ui: &mut Ui,
+    code: &Code,
+    is_new: bool,
+    current: Option<u64>,
+    is_stop: &dyn Fn(u64) -> bool,
+    action: &mut Option<Action>,
+) {
     ui.weak("All positions are RVAs.")
         .on_hover_text("They count from the start of the file in memory.");
     let height = ui.text_style_height(&TextStyle::Monospace);
@@ -718,8 +764,24 @@ fn code(ui: &mut Ui, code: &Code, is_new: bool, action: &mut Option<Action>) {
             ui.horizontal(|ui| {
                 ui.set_height(height);
                 ui.spacing_mut().interact_size.y = height;
-                let (mark, _) = ui.allocate_exact_size(vec2(8.0, height), Sense::hover());
-                if line.rva == code.rva {
+                let (mark, response) = ui.allocate_exact_size(vec2(14.0, height), Sense::click());
+                let response = response.on_hover_text("Stop the program here, or not any more.");
+                if response.clicked() {
+                    *action = Some(Action::ToggleStop(line.rva));
+                }
+                if current == Some(line.rva) {
+                    let row = Rect::everything_right_of(mark.left())
+                        .intersect(Rect::everything_below(mark.top()))
+                        .intersect(Rect::everything_above(mark.bottom()));
+                    let color = style::ORANGE.gamma_multiply(0.25);
+                    ui.painter().rect_filled(row, 2.0, color);
+                }
+                if is_stop(line.rva) {
+                    ui.painter().circle_filled(mark.center(), 5.0, style::RED);
+                } else if response.hovered() {
+                    let color = style::RED.gamma_multiply(0.4);
+                    ui.painter().circle_filled(mark.center(), 5.0, color);
+                } else if line.rva == code.rva {
                     let color = ui.visuals().hyperlink_color;
                     let font = FontId::monospace(height * 0.8);
                     ui.painter()

@@ -9,29 +9,12 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use forgescope_debug::{Access, End, Hit, Watchpoint};
-use serde::{Serialize, Serializer};
+use forgescope_locate::{Hex, Locator, Place};
+use serde::Serialize;
 
-use crate::locate::{Locator, Place};
 use crate::{Result, hex};
 
 const VERSION: u32 = 1;
-
-/// An address, RVA or offset. It is text in JSON, because many programs round
-/// large numbers there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hex(pub u64);
-
-impl fmt::Display for Hex {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "0x{:x}", self.0)
-    }
-}
-
-impl Serialize for Hex {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
 
 #[derive(Serialize)]
 pub struct Report {

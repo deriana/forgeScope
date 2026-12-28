@@ -26,6 +26,9 @@ time, and below that:
   shows the steps of that function from top to bottom, where it decides and what repeats, and the
   machine code is one click away. Search a message under **Texts** to find the code that uses it.
   Own names and notes are saved in `Documents\ForgeScope`. This never changes the files.
+- **Stop here** in Explore lets the program stand still when it gets to that code. Then you see its
+  registers and stack, and can go on step by step. It asks first, as the program does not react
+  meanwhile.
 - **Events**: the processes, libraries, connections and files that come and go, one after the
   other.
 
@@ -111,6 +114,16 @@ Function game::hit of game.exe, 12 instructions
   +0x1128     48 83 c1 14                    add rcx, 0x14
 ```
 
+### Which values does it have there?
+
+```console
+> forgescope debug game.exe game.exe+0x1124
+```
+
+The program stands still each time it gets there, and ForgeScope shows the next instructions, the
+registers, the stack and the callers. `s` runs one instruction, `o` does not go into calls, `u` runs
+until the function is done, `c` continues, and `q` detaches. Up to three addresses are possible.
+
 ### Let an AI understand a program
 
 ```console
@@ -143,6 +156,7 @@ to the company behind the AI, and can contain names of users, files and servers.
 | `forgescope regions <process> [--at <address>]` | List memory regions |
 | `forgescope read <process> <address> [length]` | Show bytes in memory |
 | `forgescope watch <process> <address>` | Find the code that changes an address |
+| `forgescope debug <process> <address>...` | Stop at code, and show registers and stack |
 | `forgescope code <process> <address>` | Show the machine code around an address |
 | `forgescope binary <file>` | Inspect a PE or ELF file |
 | `forgescope structure <program> --export <file>` | Describe how a program is built, for an AI |
@@ -175,7 +189,7 @@ cargo test --workspace
 | Processes, regions, memory | Tested | Not yet |
 | Monitor a program, its connections and files | Tested | Not yet |
 | Window | Tested without opening it, and looked at on one computer | Not yet |
-| Watch an address | Tested, for 64-bit programs | Not yet |
+| Watch an address, stop at code | Tested, for 64-bit programs | Not yet |
 
 Tested means that the tests pass on Windows 11 build 26300.
 
@@ -192,11 +206,13 @@ Tested means that the tests pass on Windows 11 build 26300.
   server is not shown. See [decision 0008](docs/adr/0008-owners-of-addresses-from-a-list.md).
   For UDP, Windows does not tell the other side. Browsers use UDP for many websites.
 - **Games with anti-cheat can object** to any program that looks at them, even if it changes
-  nothing. Do not use `watch` or `files` on them, and avoid the rest if your account matters.
-- **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
+  nothing. Do not use `watch`, `debug`, **Stop here** or `files` on them, and avoid the rest if
+  your account matters.
+- **Watching and stopping attach a debugger.** Windows allows one debugger per process. Programs can
   notice it, and some refuse to run then.
-- **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If
-  ForgeScope is ended by force, the program most likely crashes at the next access.
+- **Do not kill ForgeScope while it is attached.** Ctrl+C or closing the window removes everything
+  first. If ForgeScope is ended by force, the program most likely crashes at the next access or
+  stop.
 - **Callers can be missing.** The list ends where code belongs to no file, as with code that
   is generated at run time. If a function is about to return, its callers can be wrong.
 - **Names need the PDB file** of the program, next to it or where it was built. Without one,

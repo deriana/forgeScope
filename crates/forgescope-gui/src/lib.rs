@@ -2,10 +2,12 @@
 //!
 //! `app` holds what is known and talks to the thread that follows the program.
 //! `groups` sorts what is open for the map, and `inside` holds what is known about
-//! its files. `view` draws everything, with the help of `graph`, `map`, `pages` and `relations`,
+//! its files. `debugger` stops the program at chosen places. `view` draws everything, with the help of `graph`, `map`, `pages`, `relations`,
+//! `flow` and `stops`,
 //! and passes on what the user does.
 
 mod app;
+mod debugger;
 mod flow;
 mod graph;
 mod groups;
@@ -16,6 +18,7 @@ mod map;
 mod pages;
 mod recording;
 mod relations;
+mod stops;
 mod style;
 #[cfg(all(test, windows))]
 mod tests;

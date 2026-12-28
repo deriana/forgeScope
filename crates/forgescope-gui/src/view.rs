@@ -10,7 +10,7 @@ use eframe::egui::{
 use forgescope_monitor::mebibytes;
 
 use crate::app::{App, Line, MOST_EVENTS, Saving, Session, State, Tab};
-use crate::{graph, map, pages, style};
+use crate::{graph, map, pages, stops, style};
 
 /// What the user wants to do. It is done after drawing.
 enum Action {
@@ -139,7 +139,11 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     }
     saving(session, ui, action);
     ui.add_space(4.0);
-    numbers(session, ui);
+    stops::bar(ui, &mut app.debugger, &app.repaint);
+    // The code needs the space more then.
+    if app.debugger.session.is_none() && app.debugger.question.is_none() {
+        numbers(session, ui);
+    }
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
@@ -176,7 +180,7 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
             if let (None, Some(program)) = (&app.inside.file, app.inside.files.first().cloned()) {
                 app.inside.open(&program.path);
             }
-            return pages::draw(ui, &mut app.inside);
+            return pages::draw(ui, &mut app.inside, &mut app.debugger, &session.name);
         }
     }
     let sample = session.samples.back();

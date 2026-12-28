@@ -14,6 +14,7 @@ forgescope-binary = { path = "crates/forgescope-binary" }
 forgescope-cli = { path = "crates/forgescope-cli" }
 forgescope-debug = { path = "crates/forgescope-debug" }
 forgescope-inside = { path = "crates/forgescope-inside" }
+forgescope-locate = { path = "crates/forgescope-locate" }
 forgescope-monitor = { path = "crates/forgescope-monitor" }
 forgescope-process = { path = "crates/forgescope-process" }
 

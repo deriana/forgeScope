@@ -255,6 +255,18 @@ impl Inside {
         let _ = self.requests.send(Request::Code(rva));
     }
 
+    /// Shows where the program has stopped. The user did not choose that, so it is
+    /// not remembered as a step on the way.
+    pub fn follow(&mut self, path: &Path, rva: u64) {
+        if self.file.as_deref() != Some(path) {
+            self.open(path);
+        }
+        if self.view == View::Map {
+            self.view = View::MachineCode;
+        }
+        self.show(rva);
+    }
+
     /// Looks for the texts that the user wants, unless they are known already.
     pub fn find_texts(&mut self) {
         let part = self.text_filter.trim();

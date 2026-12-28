@@ -1,17 +1,21 @@
-//! Finds the code that accesses an address in another process.
+//! Finds the code that accesses an address in another process, and stops a
+//! process at chosen places in its code.
 //!
 //! This uses the debug registers of the CPU. The CPU itself compares every
 //! access with an address and stops the thread, so no byte of the program and
-//! none of its memory changes. It does need to be attached as a debugger while
-//! it is watching.
+//! none of its memory changes. It does need to be attached as a debugger
+//! meanwhile.
 
 use std::ops::ControlFlow;
 use std::sync::atomic::AtomicBool;
 
 use forgescope_process::{Error, Process, Result};
 
+mod stop;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
+
+pub use stop::{Breakpoints, Cause, Moment, Next, debug};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -77,14 +81,17 @@ impl Watchpoint {
     }
 }
 
-/// The state of a thread right after it accessed the watched bytes.
+/// The state of a thread that was stopped. After a watchpoint, it has just
+/// accessed the watched bytes.
 #[derive(Clone, Debug)]
 pub struct Hit {
     pub thread_id: u32,
-    /// Address of the next instruction. The one that did it came before, unless
+    /// Address of the next instruction. The one that accessed came before, unless
     /// it is a `rep` instruction that is not finished yet.
     pub rip: u64,
     pub rsp: u64,
+    /// The results of the last comparison or calculation, among others.
+    pub flags: u32,
     pub registers: [(&'static str, u64); 16],
 }
 

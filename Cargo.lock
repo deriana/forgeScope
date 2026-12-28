@@ -1153,6 +1153,7 @@ dependencies = [
  "forgescope-binary",
  "forgescope-debug",
  "forgescope-inside",
+ "forgescope-locate",
  "forgescope-monitor",
  "forgescope-process",
  "serde",
@@ -1173,7 +1174,9 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "forgescope-binary",
+ "forgescope-debug",
  "forgescope-inside",
+ "forgescope-locate",
  "forgescope-monitor",
  "forgescope-process",
  "serde_json",
@@ -1201,6 +1204,17 @@ dependencies = [
  "forgescope-debug",
  "forgescope-process",
  "serde_json",
+]
+
+[[package]]
+name = "forgescope-locate"
+version = "0.1.0"
+dependencies = [
+ "forgescope-binary",
+ "forgescope-debug",
+ "forgescope-monitor",
+ "forgescope-process",
+ "serde",
 ]
 
 [[package]]

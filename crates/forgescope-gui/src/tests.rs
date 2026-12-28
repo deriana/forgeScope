@@ -5,6 +5,7 @@ use std::fs;
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -590,4 +591,139 @@ fn many_events_do_not_fill_the_memory() {
     window.see(&format!("line {}", MOST_EVENTS - 1));
     assert!(window.find("line 1 ").is_none());
     assert!(window.texts.len() < 200, "{}", window.texts.len());
+}
+
+/// Called again and again by `another_process`.
+#[inline(never)]
+fn tick(count: u64) -> u64 {
+    std::hint::black_box(count) + 1
+}
+
+/// Not a test, but what the next one stops.
+#[test]
+#[ignore = "it is started by another test"]
+fn another_process() {
+    let is_over = Arc::new(AtomicBool::new(false));
+    let over = Arc::clone(&is_over);
+    std::thread::spawn(move || {
+        let _ = std::io::stdin().read_line(&mut String::new());
+        over.store(true, Ordering::Relaxed);
+    });
+    let mut count = 0;
+    while !is_over.load(Ordering::Relaxed) {
+        count = tick(count);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(count > 0);
+}
+
+/// Ends it even if the test fails.
+struct Child(std::process::Child);
+
+impl Child {
+    fn start() -> Self {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--ignored", "--exact", "tests::another_process"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null());
+        Self(command.spawn().unwrap())
+    }
+
+    /// A breakpoint that was left behind would let it crash.
+    fn ends_normally(mut self) -> bool {
+        // It has to get there a few more times.
+        std::thread::sleep(Duration::from_millis(100));
+        drop(self.0.stdin.take());
+        self.0.wait().unwrap().success()
+    }
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Attaches to the child, and waits until it stops in `tick`.
+fn stopped_window(child: &Child) -> Window {
+    let own = forgescope_process::Process::open(std::process::id()).unwrap();
+    let base = own.modules().unwrap()[0].base;
+    let rva = tick as fn(u64) -> u64 as usize as u64 - base;
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.click("Explore");
+    window.click("Machine code");
+    window.click("Go to 0x18a4");
+    window.type_in(&format!("0x{rva:x}"));
+    press_enter(&mut window);
+    window.see("tests::tick");
+
+    window.click("Stop here");
+    window.see("anti-cheat");
+    // Other tests have one of the same name.
+    let question = window.app.debugger.question.as_mut().unwrap();
+    assert!(question.pids.contains(&child.0.id()));
+    question.pid = Some(child.0.id());
+    window.click("Attach");
+    window.see("Stopped");
+    window.see(&format!("+0x{rva:x} (forgescope_gui::tests::tick)"));
+    window
+}
+
+#[test]
+fn a_program_can_be_stopped_and_followed_step_by_step() {
+    let child = Child::start();
+    let mut window = stopped_window(&child);
+    window.see("Remove stop");
+    window.see("Registers");
+    window.see("rax");
+    window.see("returns to ");
+    let place = |window: &Window| {
+        let session = window.app.debugger.session.as_ref().unwrap();
+        session.is_stopped().then(|| {
+            let halt = session.halt.as_ref().unwrap();
+            (halt.hit.rip, halt.hit.rsp)
+        })
+    };
+    let step = |window: &mut Window, button: &str| {
+        let before = place(window).unwrap();
+        window.click(button);
+        let started = Instant::now();
+        loop {
+            window.frame(Vec::new());
+            if let Some(after) = place(window).filter(|after| *after != before) {
+                return (before, after);
+            }
+            assert!(started.elapsed() < LONGEST, "{button} does not stop");
+        }
+    };
+    let (before, after) = step(&mut window, "Step into");
+    assert!(after.0 > before.0 && after.0 < before.0 + 16);
+    step(&mut window, "Step over");
+    let (_, after) = step(&mut window, "Step out");
+    assert_eq!(after.1, before.1 + 8);
+    window.see("another_process");
+
+    // The step out has left the breakpoint as it was.
+    let (_, after) = step(&mut window, "Continue");
+    assert_eq!(after.0, before.0);
+    window.see("tests::tick");
+    window.click("Remove stop");
+    window.see("Stop here");
+    window.click("Continue");
+    window.see("stops at 0 places");
+    window.click("Detach");
+    window.see("Detached. The program runs on by itself.");
+    assert!(child.ends_normally());
+}
+
+#[test]
+fn closing_the_window_lets_a_stopped_program_go_on() {
+    let child = Child::start();
+    let mut window = stopped_window(&child);
+    window.app.close();
+    assert!(child.ends_normally());
 }
