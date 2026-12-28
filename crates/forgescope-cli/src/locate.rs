@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
-use forgescope_binary::{Binary, Frame, Instruction, decode, ending_at};
+use forgescope_binary::{Binary, CodeRange, Frame, Instruction, Symbols, decode, ending_at};
 use forgescope_debug::Hit;
 use forgescope_process::{Module, Process};
 use serde::Serialize;
@@ -21,11 +21,26 @@ pub struct Place {
     /// Without control characters.
     pub module: String,
     pub rva: Hex,
+    /// `None` without debug symbols.
+    pub function: Option<Function>,
+}
+
+/// The function that a position is in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Function {
+    /// Without control characters.
+    pub name: String,
+    /// Distance from the start of the function.
+    pub offset: Hex,
 }
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}+{}", self.module, self.rva)
+        write!(f, "{}+{}", self.module, self.rva)?;
+        if let Some(function) = &self.function {
+            write!(f, " ({})", function.name)?;
+        }
+        Ok(())
     }
 }
 
@@ -33,14 +48,23 @@ impl fmt::Display for Place {
 pub struct Code {
     pub module: Module,
     pub instructions: Vec<Instruction>,
-    /// Whether this is a function that the file describes, and not a gap.
+    /// Without control characters. `None` without debug symbols.
+    pub name: Option<String>,
+    /// Whether this is a known function, and not a gap between two.
     pub exact: bool,
+}
+
+/// A program or library, and what is known about it.
+struct Image {
+    data: Vec<u8>,
+    binary: Binary,
+    symbols: Option<Symbols>,
 }
 
 pub struct Locator<'a> {
     process: &'a Process,
     /// `None` for files that cannot be used.
-    files: HashMap<PathBuf, Option<(Vec<u8>, Binary)>>,
+    files: HashMap<PathBuf, Option<Image>>,
 }
 
 impl<'a> Locator<'a> {
@@ -51,22 +75,41 @@ impl<'a> Locator<'a> {
         }
     }
 
-    fn file(&mut self, module: &Module) -> Option<&(Vec<u8>, Binary)> {
+    fn file(&mut self, module: &Module) -> Option<&mut Image> {
         self.files
             .entry(module.path.clone())
             .or_insert_with(|| {
                 let data = std::fs::read(&module.path).ok()?;
                 let binary = Binary::parse(&data).ok()?;
-                Some((data, binary))
+                Some(Image {
+                    symbols: Symbols::find(&binary, &module.path).ok(),
+                    data,
+                    binary,
+                })
             })
-            .as_ref()
+            .as_mut()
     }
 
-    pub fn place(&self, address: u64) -> Option<Place> {
+    pub fn place(&mut self, address: u64) -> Option<Place> {
+        self.place_in(address, address)
+    }
+
+    /// The place of `address`, in the function that contains `inside`.
+    fn place_in(&mut self, address: u64, inside: u64) -> Option<Place> {
         let module = self.process.module_at(address)?;
+        let rva = address - module.base;
+        let function = inside.checked_sub(module.base).and_then(|inside| {
+            let symbols = self.file(&module)?.symbols.as_mut()?;
+            let function = symbols.function_at(inside)?;
+            Some(Function {
+                name: crate::clean(&function.name),
+                offset: Hex(rva - function.start),
+            })
+        });
         Some(Place {
             module: crate::clean(&module.name()),
-            rva: Hex(address - module.base),
+            rva: Hex(rva),
+            function,
         })
     }
 
@@ -74,7 +117,7 @@ impl<'a> Locator<'a> {
     /// else there, for example because the program changed its own code.
     pub fn file_offset(&mut self, instruction: &Instruction) -> Option<u64> {
         let module = self.process.module_at(instruction.address)?;
-        let (data, binary) = self.file(&module)?;
+        let Image { data, binary, .. } = self.file(&module)?;
         let offset = binary.offset_of(instruction.address - module.base)?;
         let start = usize::try_from(offset).ok()?;
         let end = start.checked_add(instruction.bytes.len())?;
@@ -83,15 +126,33 @@ impl<'a> Locator<'a> {
 
     pub fn code_around(&mut self, address: u64) -> Option<Code> {
         let module = self.process.module_at(address)?;
-        let (_, binary) = self.file(&module)?;
-        let is_64 = binary.is_64;
-        let range = binary.code_around(address - module.base)?;
+        let rva = address - module.base;
+        let image = self.file(&module)?;
+        let is_64 = image.binary.is_64;
+        let mut range = image.binary.code_around(rva)?;
+        let function = image.symbols.as_mut().and_then(|s| s.function_at(rva));
+        // The file does not describe small functions, but the symbols do.
+        if let Some(function) = function.as_ref()
+            && !range.exact
+            && function.start >= range.start
+            && function.end <= range.end
+        {
+            range = CodeRange {
+                start: function.start,
+                end: function.end,
+                exact: true,
+            };
+        }
+        let name = function
+            .filter(|_| range.exact)
+            .map(|function| crate::clean(&function.name));
         let start = module.base + range.start;
         let len = usize::try_from(range.end - range.start).ok()?;
         let bytes = self.process.read(start, len).ok()?;
         Some(Code {
             instructions: decode(&bytes, start, is_64),
             exact: range.exact,
+            name,
             module,
         })
     }
@@ -125,7 +186,9 @@ impl<'a> Locator<'a> {
             let Some(caller) = self.caller(&frame) else {
                 break;
             };
-            let Some(place) = self.place(caller.rip) else {
+            // If a call is the last thing in a function, the address after it
+            // already belongs to the next one.
+            let Some(place) = self.place_in(caller.rip, caller.rip.wrapping_sub(1)) else {
                 break;
             };
             callers.push(place);
@@ -137,7 +200,7 @@ impl<'a> Locator<'a> {
     fn caller(&mut self, frame: &Frame) -> Option<Frame> {
         let process = self.process;
         let module = process.module_at(frame.rip)?;
-        let (data, binary) = self.file(&module)?;
+        let Image { data, binary, .. } = self.file(&module)?;
         binary.caller(data, module.base, frame, &mut |address| {
             let bytes = process.read(address, 8).ok()?;
             Some(u64::from_le_bytes(bytes.try_into().ok()?))

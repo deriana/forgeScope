@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use forgescope_binary::Binary;
+use forgescope_binary::{Binary, Symbols};
 use forgescope_debug::{Access, Event, Watchpoint, watch};
 use forgescope_process::{Process, list};
 
@@ -371,14 +371,14 @@ fn code(process: &Process, address: u64, context: usize, out: &mut dyn Write) ->
         .iter()
         .position(|instruction| instruction.end() > address)
         .ok_or_else(|| format!("the code at 0x{address:x} cannot be read"))?;
+    let kind = match (&code.name, code.exact) {
+        (Some(name), _) => format!("Function {name}"),
+        (None, true) => "Function".into(),
+        (None, false) => "Code between two functions".into(),
+    };
     writeln!(
         out,
-        "{} of {}, {} instructions\n",
-        if code.exact {
-            "Function"
-        } else {
-            "Code between two functions"
-        },
+        "{kind} of {}, {} instructions\n",
         clean(&code.module.name()),
         code.instructions.len()
     )?;
@@ -406,6 +406,11 @@ fn binary(file: &PathBuf, imports: bool, exports: bool, out: &mut dyn Write) -> 
     writeln!(out, "entry RVA       0x{:x}", binary.entry)?;
     writeln!(out, "imports         {}", binary.imports.len())?;
     writeln!(out, "exports         {}", binary.exports.len())?;
+    let symbols = match Symbols::find(&binary, file) {
+        Ok(symbols) => symbols.path().display().to_string(),
+        Err(reason) => format!("none, {reason}"),
+    };
+    writeln!(out, "debug symbols   {}", clean(&symbols))?;
     writeln!(
         out,
         "\n{:<20} {:>10} {:>10} {:>10} {:>10}  ACCESS",

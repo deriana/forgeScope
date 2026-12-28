@@ -21,16 +21,24 @@ do not know. The version changes if a field is removed or gets another meaning.
         "bytes": "83 41 10 f9",
         "at": {
           "address": "0x7ff7b90b1124",
-          "place": { "module": "game.exe", "rva": "0x1124" }
+          "place": {
+            "module": "game.exe",
+            "rva": "0x1124",
+            "function": { "name": "game::hit", "offset": "0x4" }
+          }
         },
         "file_offset": "0x524"
       },
       "stopped_at": {
         "address": "0x7ff7b90b1128",
-        "place": { "module": "game.exe", "rva": "0x1128" }
+        "place": {
+          "module": "game.exe",
+          "rva": "0x1128",
+          "function": { "name": "game::hit", "offset": "0x8" }
+        }
       },
       "registers": [{ "register": "rcx", "offset": "0x10" }],
-      "callers": [{ "module": "game.exe", "rva": "0x1440" }]
+      "callers": [{ "module": "game.exe", "rva": "0x1440", "function": null }]
     }
   ],
   "accesses": [
@@ -47,6 +55,7 @@ do not know. The version changes if a field is removed or gets another meaning.
 | `places` | Each combination of code and callers once |
 | `instruction` | `null` if it is unknown, for example because the code belongs to no file |
 | `at`, `stopped_at` | `address` is only valid until the process ends. `place` stays the same for the same file, and is `null` if the address is in no file |
+| `function` | From debug symbols, or `null` without them. `offset` is the distance from the start of the function |
 | `file_offset` | `null` if the file contains something else there |
 | `stopped_at` | Where the CPU stopped, usually right after the instruction |
 | `registers` | Registers that were less than 4096 bytes below the watched address, and the distance |
@@ -58,5 +67,5 @@ do not know. The version changes if a field is removed or gets another meaning.
 Addresses, RVAs and offsets are text, because many JSON readers round large numbers. The values
 are numbers, so this can happen to them with `--size 8`.
 
-The file contains names, addresses and the watched values, but no paths and no other memory of
-the process.
+The file contains names of modules and functions, addresses and the watched values, but no paths
+and no other memory of the process.

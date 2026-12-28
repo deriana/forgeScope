@@ -4,11 +4,12 @@ mod common;
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
 use common::{Fixture, NAME};
+use forgescope_binary::{Binary, Symbols};
 use forgescope_cli::{Cli, run};
 use serde_json::{Value, json};
 
@@ -51,6 +52,12 @@ fn fields<'a>(output: &'a str, label: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// Splits `game.exe+0x1124 (game::hit)` into the position and the name.
+fn split_name(place: &str) -> (&str, &str) {
+    let (position, name) = place.split_once(' ').unwrap_or((place, ""));
+    (position, name.trim_matches(['(', ')']))
+}
+
 fn watch(fixture: &mut Fixture, commands: &[&str], count: &str) -> String {
     let (pid, address) = (fixture.pid().to_string(), format!("0x{:x}", fixture.health));
     let args = ["watch", &pid, &address, "--count", count];
@@ -75,6 +82,12 @@ fn watch_names_the_code_that_changed_the_value() {
     let places = fields(&output, "at ");
     assert_eq!(places.len(), 2, "{output}");
     assert!(places.iter().all(|place| place.starts_with(NAME)));
+    let places = [places[0], places[1]].map(split_name);
+    assert_eq!(places[0].1, "forgescope_fixture::hit");
+    assert_eq!(places[1].1, "forgescope_fixture::heal");
+    for caller in fields(&output, "callers") {
+        assert_eq!(split_name(caller).1, "forgescope_fixture::main");
+    }
     for code in fields(&output, "code ") {
         assert!(code.contains("+0x10]"), "not the health: {code}");
     }
@@ -93,9 +106,10 @@ fn watch_names_the_code_that_changed_the_value() {
 
     // The place that was printed can be used for other commands.
     let pid = fixture.pid().to_string();
-    let code = execute(&["code", &pid, places[0]], None).unwrap();
-    assert!(code.starts_with("Function of"), "{code}");
-    let rva = places[0].rsplit_once('+').unwrap().1;
+    let code = execute(&["code", &pid, places[0].0], None).unwrap();
+    let title = format!("Function forgescope_fixture::hit of {NAME}, ");
+    assert!(code.starts_with(&title), "{code}");
+    let rva = places[0].0.rsplit_once('+').unwrap().1;
     assert!(code.contains(&format!("> +{rva} ")), "{code}");
 }
 
@@ -103,8 +117,38 @@ fn watch_names_the_code_that_changed_the_value() {
 fn watch_finds_the_caller_of_a_library() {
     let mut fixture = Fixture::start();
     let output = watch(&mut fixture, &["load"], "1");
-    assert!(!fields(&output, "at ")[0].starts_with(NAME), "{output}");
+    let place = fields(&output, "at ")[0];
+    assert!(!place.starts_with(NAME), "{output}");
+    assert_eq!(
+        split_name(place).1,
+        "",
+        "nobody has the symbols of this library"
+    );
     assert!(fields(&output, "callers")[0].starts_with(NAME), "{output}");
+    assert!(output.contains("(forgescope_fixture::load)"), "{output}");
+}
+
+/// The file itself only describes functions that use the stack.
+#[test]
+fn small_functions_are_known_from_the_symbols() {
+    let program = Path::new(env!("CARGO_BIN_EXE_forgescope-fixture"));
+    let binary = Binary::parse(&fs::read(program).unwrap()).unwrap();
+    let mut symbols = Symbols::find(&binary, program).unwrap();
+    let section = binary.sections.iter().find(|s| s.name == ".text").unwrap();
+    let small = (section.rva..section.rva + section.size)
+        .filter(|rva| binary.code_around(*rva).is_some_and(|range| !range.exact))
+        .find_map(|rva| symbols.function_at(rva).cloned())
+        .unwrap();
+
+    let fixture = Fixture::start();
+    let place = format!("{NAME}+0x{:x}", small.start);
+    let output = execute(&["code", &fixture.pid().to_string(), &place], None).unwrap();
+    let title = format!("Function {} of {NAME}, ", small.name);
+    assert!(output.starts_with(&title), "{output}");
+    assert!(
+        output.contains(&format!("> +0x{:x} ", small.start)),
+        "{output}"
+    );
 }
 
 #[test]
@@ -193,7 +237,9 @@ fn findings_are_exported() {
         let code = &place["instruction"];
         let at = &code["at"]["place"];
         assert_eq!(at["module"], NAME);
-        assert_eq!(shown, format!("{NAME}+{}", at["rva"].as_str().unwrap()));
+        let [rva, name] = [&at["rva"], &at["function"]["name"]].map(|v| v.as_str().unwrap());
+        assert_eq!(shown, format!("{NAME}+{rva} ({name})"));
+        assert!(number(&at["function"]["offset"]) < number(&at["rva"]));
         let offset = number(&code["file_offset"]);
         let bytes = code["bytes"].as_str().unwrap().split(' ');
         for (index, byte) in bytes.enumerate() {
@@ -201,7 +247,9 @@ fn findings_are_exported() {
         }
         let registers = place["registers"].as_array().unwrap();
         assert!(registers.contains(&json!({"register": "rcx", "offset": "0x10"})));
-        assert_eq!(place["callers"][0]["module"], NAME);
+        let caller = &place["callers"][0];
+        assert_eq!(caller["module"], NAME);
+        assert_eq!(caller["function"]["name"], "forgescope_fixture::main");
     }
 }
 
@@ -269,6 +317,7 @@ fn processes_modules_and_files_are_listed() {
     let output = execute(&["binary", file, "--imports"], None).unwrap();
     assert!(output.contains("x86_64"), "{output}");
     assert!(output.contains(".text"), "{output}");
+    assert!(output.contains("forgescope_fixture.pdb\n"), "{output}");
     assert!(output.to_lowercase().contains("kernel32.dll"), "{output}");
 }
 

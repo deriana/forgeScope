@@ -44,7 +44,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-011 | Inspect sections, imports and exports of PE and ELF files | Must | Done |
 | PR-012 | Leave the process working normally after watching it, also after an error | Must | Done |
 | PR-013 | Export the findings in a versioned format | Must | Done |
-| PR-014 | Show function names from debug symbols | Should | Planned |
+| PR-014 | Show function names from debug symbols | Should | Done, from PDB files |
 | PR-015 | Inspect processes on Linux | Should | Planned |
 
 PR-001 to PR-013 and a tested build in CI make up the first alpha. CI has not run yet.
@@ -64,14 +64,13 @@ PR-001 to PR-013 and a tested build in CI make up the first alpha. CI has not ru
   [decision 0002](adr/0002-hardware-watchpoints.md).
 - An address, an RVA and a file offset are never shown without saying which one it is.
 - Files are untrusted. A damaged one leads to an error, not to a panic.
+- A path in a file cannot make ForgeScope contact another computer. See
+  [decision 0003](adr/0003-function-names-from-pdb.md).
 - Names from files and processes cannot send control characters to the terminal.
 - An export contains the watched values and the instructions, but no other memory. It never
   replaces a file.
 
 ## Open questions
 
-- Do function names come from `dbghelp` on Windows or from a library that reads PDB files on
-  every system? `dbghelp` can access the network if it is configured to, which would break
-  the principle above.
 - Linux has no exception table with this exact layout. Can `.eh_frame` replace it?
 - Is a window worth the effort, or is the command line enough?

@@ -21,11 +21,11 @@ Use the program now. Ctrl+C stops watching.
 
 #1  1337 -> 1330
     code     add dword ptr [rcx+0x10], -7
-    at       game.exe+0x1124
+    at       game.exe+0x1124 (game::hit)
     in file  offset 0x524: 83 41 10 f9
     address  rcx+0x10
-    callers  game.exe+0x1440
-             game.exe+0x1006
+    callers  game.exe+0x1440 (game::fight)
+             game.exe+0x1006 (game::main)
     thread   5872
 
 #2  1330 -> 1323  by the same code as #1
@@ -37,7 +37,7 @@ Stopped watching after 2 accesses from 1 places.
 
 ```console
 > forgescope code game.exe game.exe+0x1124 --context 1
-Function of game.exe, 12 instructions
+Function game::hit of game.exe, 12 instructions
 
   +0x1120     48 83 ec 38                    sub rsp, 0x38
 > +0x1124     83 41 10 f9                    add dword ptr [rcx+0x10], -7
@@ -91,7 +91,10 @@ Tested means that the tests pass on Windows 11 build 26300.
   ForgeScope is ended by force, the program most likely crashes at the next access.
 - **Callers can be missing.** The list ends where code belongs to no file, as with code that
   is generated at run time. If a function is about to return, its callers can be wrong.
-- **Functions have no names yet**, only positions.
+- **Names need the PDB file** of the program, next to it or where it was built. Without one,
+  functions only have positions. `forgescope binary <file>` shows whether it was found.
+- **Names are of whole functions.** Code that the compiler inlined belongs to the function
+  around it, and functions with identical code can share one name.
 
 ## Boundaries
 

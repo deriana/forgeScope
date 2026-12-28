@@ -167,7 +167,7 @@ struct Location {
 }
 
 impl Location {
-    fn new(locator: &Locator<'_>, address: u64) -> Self {
+    fn new(locator: &mut Locator<'_>, address: u64) -> Self {
         Self {
             address: Hex(address),
             place: locator.place(address),
