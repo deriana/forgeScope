@@ -1171,6 +1171,7 @@ name = "forgescope-gui"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "forgescope-binary",
  "forgescope-monitor",
  "forgescope-process",
  "serde_json",

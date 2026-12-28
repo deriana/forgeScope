@@ -13,6 +13,7 @@ use forgescope_process::list;
 
 use crate::groups::{Folders, Groups, Kind};
 use crate::icon::Icons;
+use crate::inside::Inside;
 use crate::recording::Recording;
 
 /// How long the graphs reach back, in seconds.
@@ -43,6 +44,7 @@ pub struct Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Map,
+    Inside,
     Events,
 }
 
@@ -61,6 +63,7 @@ pub struct App {
     pub selected: Option<Kind>,
     pub session: Option<Session>,
     pub icons: Icons,
+    pub inside: Inside,
     /// For recordings.
     pub folder: PathBuf,
     interval: Duration,
@@ -85,6 +88,7 @@ impl App {
             selected: None,
             session: None,
             icons: Icons::new(Arc::clone(&repaint)),
+            inside: Inside::new(Arc::clone(&repaint)),
             folder,
             interval,
             repaint,
@@ -94,8 +98,12 @@ impl App {
     /// Takes over what happened since the last call. Returns when there can be
     /// something new without a repaint.
     pub fn update(&mut self) -> Duration {
+        self.inside.receive();
         if let Some(session) = &mut self.session {
             session.receive();
+            if let Some(files) = session.files.take() {
+                self.inside.set_files(files);
+            }
             session.control.set(self.follow);
         }
         if self.listed.is_none_or(|listed| listed.elapsed() >= REFRESH) {
@@ -123,6 +131,7 @@ impl App {
     pub fn open(&mut self, name: &str) {
         self.filter.clear();
         self.selected = None;
+        self.inside.clear();
         self.session = Some(Session::start(
             name,
             self.follow,
@@ -195,6 +204,8 @@ pub struct Session {
     pub name: String,
     /// Of the program, once it is known.
     pub path: Option<PathBuf>,
+    /// Of the program and its libraries, if they have changed.
+    files: Option<Vec<PathBuf>>,
     pub state: State,
     /// With the time in seconds, for as long as the graphs reach back.
     pub samples: VecDeque<(f64, Sample)>,
@@ -234,6 +245,7 @@ impl Control {
 
 enum Message {
     Path(PathBuf),
+    Files(Vec<PathBuf>),
     Saving(Saving),
     Step(Step, Open),
     Ended(Option<u32>),
@@ -269,6 +281,7 @@ impl Session {
         Self {
             name: name.to_owned(),
             path: None,
+            files: None,
             state: State::Starting,
             samples: VecDeque::new(),
             events: VecDeque::new(),
@@ -309,6 +322,7 @@ impl Session {
                     self.folders = Folders::new(Some(&path));
                     self.path = Some(path);
                 }
+                Ok(Message::Files(files)) => self.files = Some(files),
                 Ok(Message::Step(step, open)) => self.add(step, open),
                 Ok(Message::Ended(code)) => {
                     self.state = State::Ended(if self.plural {
@@ -372,6 +386,7 @@ fn work(
     if let Some(path) = monitor.path() {
         send(Message::Path(path.to_owned()));
     }
+    let mut module_count = 0;
     let mut recording: Option<Recording> = None;
     let finish = |recording: &mut Option<Recording>, time, reason| {
         if let Some(recording) = recording.take() {
@@ -391,6 +406,13 @@ fn work(
             }
         } else {
             finish(&mut recording, monitor.elapsed(), "cancelled");
+        }
+
+        // The files of a program that has ended are still interesting.
+        let count = monitor.module_count();
+        if count != module_count && count > 0 {
+            module_count = count;
+            send(Message::Files(monitor.files()));
         }
 
         let next = step.time + interval;

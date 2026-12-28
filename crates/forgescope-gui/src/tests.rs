@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, vec2,
+    Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, vec2,
 };
 
 use serde_json::Value;
@@ -43,7 +43,11 @@ impl Window {
     fn saving_to(folder: PathBuf) -> Self {
         Self {
             app: App::new(Arc::new(|| {}), Duration::from_millis(50), folder),
-            context: Context::default(),
+            context: {
+                let context = Context::default();
+                crate::style::apply(&context);
+                context
+            },
             size: vec2(980.0, 680.0),
             texts: Vec::new(),
         }
@@ -211,6 +215,68 @@ fn the_map_shows_what_is_open() {
     window.see(&path.display().to_string());
     drop(file);
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_files_of_a_program_can_be_explored() {
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.see("What it could do");
+    // Other tests write files.
+    window.see("Changes files");
+
+    window.click("Imports");
+    window.click("Only with this text");
+    window.type_in("writefile");
+    window.see("WriteFile");
+    assert!(window.find("ReadFile").is_none());
+
+    window.click("Code");
+    // The name comes from the PDB file, which the compiler has just written.
+    window.see("mainCRTStartup");
+    window.see("All positions are RVAs.");
+    window.click("call 0x");
+    window.see("__security_init_cookie");
+    window.click("Back");
+    window.see("mainCRTStartup");
+
+    window.click("Go to 0x18a4");
+    window.type_in("0x7fffffff");
+    let key = |pressed| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    window.frame(vec![key(true), key(false)]);
+    window.see("There is no code at +0x7fffffff.");
+    // What was there before is still visible.
+    window.see("mainCRTStartup");
+
+    // The libraries are there as well.
+    window.click("Find a file");
+    window.type_in("kernel32");
+    window.click("KERNEL32.DLL");
+    window.click("Exports");
+    window.click("Only with this text");
+    window.type_in("Sleep");
+    window.click("SleepEx");
+    window.see("+0x");
+}
+
+#[test]
+fn other_files_are_refused() {
+    let path = std::env::temp_dir().join(format!("forgescope-{}.dll", std::process::id()));
+    fs::write(&path, "no program").unwrap();
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.see("What it could do");
+    window.app.inside.open(&path);
+    window.see("not a usable PE or ELF file");
+    fs::remove_file(&path).unwrap();
 }
 
 #[test]

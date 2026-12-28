@@ -21,8 +21,9 @@ egui, in a program of its own called `forgescope-gui`.
 - The command line stays small, as it does not contain the many packages for a window.
 - What both have in common is in `forgescope-monitor`: following processes, describing events
   and saving them. So both report the same.
-- The window follows programs and nothing else. `watch` attaches a debugger, which should not
-  be one careless click away.
+- The window follows programs and does not attach to them.
+  [Decision 0009](0009-look-inside-of-files-in-the-window.md) adds a look at their files.
+  `watch` attaches a debugger, which should not be one careless click away.
 - A thread of its own follows the program. A slow answer from Windows does not stop the window.
 - Files are only followed after a click, for the reason in
   [decision 0006](0006-open-files-from-handles.md).

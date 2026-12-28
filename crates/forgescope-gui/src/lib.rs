@@ -1,15 +1,19 @@
 //! A window that follows what a program is doing.
 //!
 //! `app` holds what is known and talks to the thread that follows the program.
-//! `groups` sorts what is open for the map. `view` draws everything, with the
-//! help of `graph` and `map`, and passes on what the user does.
+//! `groups` sorts what is open for the map, and `inside` reads the files of the
+//! program. `view` draws everything, with the help of `graph`, `map` and `pages`,
+//! and passes on what the user does.
 
 mod app;
 mod graph;
 mod groups;
 mod icon;
+mod inside;
 mod map;
+mod pages;
 mod recording;
+mod style;
 #[cfg(all(test, windows))]
 mod tests;
 mod view;
@@ -48,7 +52,7 @@ fn folder() -> PathBuf {
 pub fn run(program: Option<String>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([980.0, 680.0])
+            .with_inner_size([1120.0, 760.0])
             .with_min_inner_size([640.0, 440.0]),
         ..Default::default()
     };
@@ -56,6 +60,7 @@ pub fn run(program: Option<String>) -> eframe::Result {
         "ForgeScope",
         options,
         Box::new(|creation| {
+            style::apply(&creation.egui_ctx);
             let context = creation.egui_ctx.clone();
             let repaint = Arc::new(move || context.request_repaint());
             let mut app = app::App::new(repaint, INTERVAL, folder());

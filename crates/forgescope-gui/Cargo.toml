@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe.workspace = true
+forgescope-binary.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
 

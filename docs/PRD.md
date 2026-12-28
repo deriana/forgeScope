@@ -1,11 +1,12 @@
 # Product requirements
 
-Version 0.3, 2026-12-28.
+Version 0.4, 2026-12-28.
 
 - 0.1 described a general workbench for processes and memory. Most of that exists in
   [MemForge](https://github.com/deriana/memforge) already.
 - 0.2 concentrated on what does not: the code behind a value.
 - 0.3 adds a second question: what a running program is doing. The first one stays.
+- 0.4 connects both in the window: from what a program does to the code that does it.
 
 ## Problem
 
@@ -17,7 +18,11 @@ use. ForgeScope follows one program and writes down what happens.
 is usually who changes it, and that takes a debugger, a disassembler and some arithmetic to
 connect the two. ForgeScope answers it with one command.
 
-Both in a code base that is small enough to learn from.
+**How is this program made?** Between both is the step that beginners find hardest: from a program
+that does something to the file and the function behind it. The window leads there with clicks,
+and explains in plain words what is found on the way.
+
+All of this in a code base that is small enough to learn from.
 
 ## Users
 
@@ -67,6 +72,15 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-023 | Report every file, however short it is open, with administrator rights | Could | Planned |
 | PR-024 | Show who owns the address of the other side | Should | Done, for well-known companies |
 | PR-025 | Show the open files and connections of a program as a map | Could | Done |
+| PR-026 | Show what the files of a program are made of in the window | Should | Done |
+| PR-027 | Tell in plain words what a program could do, with the functions that are the reason | Should | Done, for PE files |
+| PR-028 | Follow calls through the machine code with clicks, with the names of imported functions | Should | Done, names for x86_64 |
+| PR-029 | List the places that call a function or use an import | Should | Planned, stage 5 |
+| PR-030 | Search the texts in a file, and show the code that uses one | Should | Planned, stage 5 |
+| PR-031 | Give own names and notes to functions, saved in a file next to the recordings | Could | Planned, stage 5 |
+| PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
+| PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
+| PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
 
 ## Stages
 
@@ -78,6 +92,10 @@ who debug their own programs may find it useful too, which is an assumption.
    [decision 0006](adr/0006-open-files-from-handles.md).
 3. **A window** for following a program. It uses the same crates as the command line. See
    [decision 0007](adr/0007-a-window-with-egui.md).
+4. **Look inside.** The files of a program, what they could do, and their code, without touching
+   the running program. See [decision 0009](adr/0009-look-inside-of-files-in-the-window.md).
+5. **Find the way.** From an import or a text to the code that uses it, with own notes.
+6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
 run yet.
@@ -101,6 +119,7 @@ run yet.
 - Files are untrusted. A damaged one leads to an error, not to a panic.
 - A path in a file cannot make ForgeScope contact another computer. See
   [decision 0003](adr/0003-function-names-from-pdb.md).
+- What a program could do is always shown with the reason, and never as a verdict.
 - Names from files and processes cannot send control characters to the terminal.
 - An export of `watch` contains the watched values and the instructions, and one of `monitor`
   what is on the screen, but no other memory. It never replaces a file.

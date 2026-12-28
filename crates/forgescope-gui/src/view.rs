@@ -4,13 +4,13 @@ use std::path::Path;
 use std::process::Command;
 
 use eframe::egui::{
-    Button, CentralPanel, Color32, Context, Label, Pos2, Rect, RichText, ScrollArea, Sense,
-    SidePanel, TextEdit, TextStyle, TextWrapMode, Ui, pos2, vec2,
+    Align, Button, CentralPanel, Color32, Context, Label, Layout, Pos2, Rect, RichText, ScrollArea,
+    Sense, SidePanel, TextEdit, TextStyle, TextWrapMode, Ui, pos2, vec2,
 };
 use forgescope_monitor::mebibytes;
 
 use crate::app::{App, Line, MOST_EVENTS, Saving, Session, State, Tab};
-use crate::{graph, map};
+use crate::{graph, map, pages, style};
 
 /// What the user wants to do. It is done after drawing.
 enum Action {
@@ -116,15 +116,15 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     let Some(session) = &app.session else {
         return;
     };
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.heading(&session.name);
-        if session.is_active() {
-            if ui.button("Stop").clicked() {
-                *action = Some(Action::Stop);
-            }
-        } else if ui.button("Follow again").clicked() {
-            *action = Some(Action::Open(session.name.clone()));
+        let path = session.path.as_deref();
+        if let Some(texture) = path.and_then(|path| app.icons.get(ui.ctx(), path)) {
+            let (place, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+            let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+            ui.painter().image(texture, place, whole, Color32::WHITE);
         }
+        ui.heading(&session.name);
         let time = session.samples.back().map_or(0.0, |(time, _)| *time);
         match &session.state {
             State::Starting => ui.weak("Starting"),
@@ -141,12 +141,12 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     ui.add_space(4.0);
     numbers(session, ui);
     ui.add_space(6.0);
-    graphs(session, ui);
-    ui.add_space(8.0);
 
     ui.horizontal(|ui| {
         ui.selectable_value(&mut app.tab, Tab::Map, "Map")
             .on_hover_text("What is open right now.");
+        ui.selectable_value(&mut app.tab, Tab::Inside, "Inside")
+            .on_hover_text("What the program is made of, and what it could do.");
         ui.selectable_value(&mut app.tab, Tab::Events, "Events")
             .on_hover_text("What happened, one after the other.");
         ui.separator();
@@ -168,9 +168,16 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
             );
         }
     });
-    if app.tab == Tab::Events {
-        events(session, &app.filter, ui);
-        return;
+    match app.tab {
+        Tab::Map => {}
+        Tab::Events => return events(session, &app.filter, ui),
+        Tab::Inside => {
+            // The program itself is the most interesting one.
+            if let (None, Some(program)) = (&app.inside.file, app.inside.files.first().cloned()) {
+                app.inside.open(&program);
+            }
+            return pages::draw(ui, &mut app.inside);
+        }
     }
     let sample = session.samples.back();
     let is_over = matches!(session.state, State::Ended(_));
@@ -194,9 +201,16 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     }
 }
 
-/// The button for recordings, and what became of the last one.
+/// The buttons, and what became of the last recording.
 fn saving(session: &Session, ui: &mut Ui, action: &mut Option<Action>) {
     ui.horizontal(|ui| {
+        if session.is_active() {
+            if ui.button("Stop").clicked() {
+                *action = Some(Action::Stop);
+            }
+        } else if ui.button("Follow again").clicked() {
+            *action = Some(Action::Open(session.name.clone()));
+        }
         if matches!(session.saving, Saving::Running(_)) && session.is_active() {
             if ui.button("Stop recording").clicked() {
                 *action = Some(Action::Record(false));
@@ -236,26 +250,8 @@ fn file(before: &str, path: &Path, ui: &mut Ui) {
         .on_hover_text(path.display().to_string());
 }
 
+/// The CPU and RAM over time, and how much there is of the rest.
 fn numbers(session: &Session, ui: &mut Ui) {
-    let sample = session.samples.back().map(|(_, sample)| sample);
-    let count = |number: Option<u32>| number.map_or("-".into(), |number| number.to_string());
-    let cpu = sample.and_then(|sample| sample.cpu_percent);
-    let values = [
-        ("CPU", cpu.map_or("-".into(), |cpu| format!("{cpu:.1}%"))),
-        ("RAM", mebibytes(sample.and_then(|sample| sample.ram))),
-        ("Processes", count(sample.map(|s| s.processes as u32))),
-        ("Threads", count(sample.map(|s| s.threads))),
-        ("Handles", count(sample.map(|s| s.handles))),
-    ];
-    ui.columns(values.len(), |columns| {
-        for (ui, (name, value)) in columns.iter_mut().zip(values) {
-            ui.weak(name);
-            ui.label(RichText::new(value).size(19.0).strong());
-        }
-    });
-}
-
-fn graphs(session: &Session, ui: &mut Ui) {
     let samples = session.samples.iter();
     let cpu: Vec<(f64, f64)> = samples
         .clone()
@@ -268,18 +264,37 @@ fn graphs(session: &Session, ui: &mut Ui) {
         let most = points.iter().map(|(_, value)| *value).fold(0.0, f64::max);
         graph::round_up(most)
     };
-    ui.columns(2, |columns| {
-        columns[0].weak("CPU, of the whole computer");
-        graph::draw(&mut columns[0], &cpu, top(&cpu).min(100.0), |value| {
-            format!("{value:.1}%")
-        });
-        columns[1].weak("RAM");
-        graph::draw(&mut columns[1], &ram, top(&ram), |value| {
-            format!("{value:.0} MiB")
+    let sample = session.samples.back().map(|(_, sample)| sample);
+    let percent = sample.and_then(|sample| sample.cpu_percent);
+    let percent = percent.map_or("-".into(), |cpu| format!("{cpu:.1}%"));
+    let used = mebibytes(sample.and_then(|sample| sample.ram));
+    let count = |number: Option<u32>| number.map_or("-".into(), |number| number.to_string());
+    let counts = [
+        ("Processes", count(sample.map(|s| s.processes as u32))),
+        ("Threads", count(sample.map(|s| s.threads))),
+        ("Handles", count(sample.map(|s| s.handles))),
+    ];
+    ui.columns(3, |columns| {
+        let label = |value: f64| format!("{value:.1}%");
+        let limit = top(&cpu).min(100.0);
+        graph::draw(&mut columns[0], "CPU", &percent, &cpu, limit, label);
+        let label = |value: f64| format!("{value:.0} MiB");
+        graph::draw(&mut columns[1], "RAM", &used, &ram, top(&ram), label);
+        let ui = &mut columns[2];
+        style::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_height(graph::HEIGHT - 22.0);
+            for (name, value) in counts {
+                ui.horizontal(|ui| {
+                    ui.weak(name);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(value).size(15.0).strong());
+                    });
+                });
+            }
         });
     });
 }
-
 fn events(session: &Session, filter: &str, ui: &mut Ui) {
     let filter = filter.trim().to_lowercase();
     // The newest is on top.

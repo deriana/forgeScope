@@ -292,6 +292,15 @@ impl Monitor {
         Some(&modules.find_map(|modules| modules.first())?.path)
     }
 
+    /// The files of the program and of everything that is loaded in it, each once.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut known = HashSet::new();
+        let modules = self.members.iter().filter_map(|m| m.modules.as_ref());
+        let paths = modules.flatten().map(|module| &module.path);
+        let new = paths.filter(|path| known.insert(path.to_string_lossy().to_lowercase()));
+        new.cloned().collect()
+    }
+
     /// What the last step found, also if it was already open at the start.
     pub fn open(&self) -> Open {
         let connections = self.connections.as_ref().and_then(|c| c.before.as_ref());
