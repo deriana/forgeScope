@@ -5,6 +5,8 @@ use std::net::SocketAddr;
 use forgescope_process::{Error, Module, OpenFile, Socket, SocketKind};
 use serde::Serialize;
 
+use crate::owners::owner;
+
 /// Something that happened to a process between two samples.
 #[derive(Debug, Serialize)]
 pub struct Event {
@@ -153,6 +155,8 @@ pub struct Connection {
     pub local: String,
     /// `None` if there is no other side, or if the OS does not tell.
     pub remote: Option<String>,
+    /// The company whose network the other side is in, if it is known.
+    pub owner: Option<&'static str>,
 }
 
 impl Connection {
@@ -169,14 +173,24 @@ impl Connection {
             state,
             local: show(socket.local),
             remote: remote.map(show),
+            owner: remote.and_then(|remote| owner(remote.ip())),
         }
+    }
+
+    /// The other side and its owner, if there are any.
+    pub fn other_side(&self) -> Option<String> {
+        let remote = self.remote.as_ref()?;
+        Some(match self.owner {
+            Some(owner) => format!("{remote} ({owner})"),
+            None => remote.clone(),
+        })
     }
 
     fn describe(&self) -> String {
         let Self {
             protocol, local, ..
         } = self;
-        match &self.remote {
+        match self.other_side() {
             Some(remote) => format!("{protocol} to {remote}"),
             None if self.state == "listening" => format!("{protocol} listening on {local}"),
             None => format!("{protocol} on {local}"),
@@ -192,9 +206,6 @@ pub fn is_open(socket: &Socket) -> bool {
     )
 }
 
-/// Looking up the name of an address would need the network, which ForgeScope
-/// does not use.
-///
 /// Programs can use IPv4 through IPv6 sockets. Then the address looks like
 /// `::ffff:10.0.0.1`, which is only another way to write `10.0.0.1`.
 fn show(address: SocketAddr) -> String {
@@ -221,6 +232,24 @@ mod tests {
         assert_eq!(exit_code(0), "0");
         assert_eq!(exit_code(101), "101");
         assert_eq!(exit_code(0xc000_0005), "0xc0000005");
+    }
+
+    #[test]
+    fn connections_name_the_owner() {
+        let describe = |kind| {
+            let local = "192.168.1.20:50114".parse().unwrap();
+            Connection::new(&Socket {
+                pid: 1,
+                kind,
+                local,
+            })
+            .describe()
+        };
+        let to = |remote: &str| describe(SocketKind::Connected(remote.parse().unwrap()));
+        assert_eq!(to("128.116.97.3:443"), "TCP to 128.116.97.3:443 (Roblox)");
+        assert_eq!(to("203.0.113.7:443"), "TCP to 203.0.113.7:443");
+        // The owner of the own address does not matter.
+        assert_eq!(describe(SocketKind::Udp), "UDP on 192.168.1.20:50114");
     }
 
     #[test]

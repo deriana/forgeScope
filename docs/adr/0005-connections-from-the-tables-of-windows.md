@@ -25,7 +25,7 @@ of their own, [0006](0006-open-files-from-handles.md).
 - Connections that are being opened or closed are listed by `connections`, but `monitor` only
   reports them once they are there or gone.
 - Addresses are not translated to names. This would ask a DNS server, and ForgeScope does not
-  use the network.
+  use the network. [Decision 0008](0008-owners-of-addresses-from-a-list.md) adds their owners.
 - No process is opened for `connections`, so it also works for those that cannot be.
 
 For Chrome, Discord and `svchost`, the result was the same as that of `netstat -ano`, with 76

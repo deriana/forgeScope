@@ -6,6 +6,7 @@
 //! The command line and the window both use this, so they report the same.
 
 mod event;
+mod owners;
 mod record;
 
 use std::collections::HashSet;

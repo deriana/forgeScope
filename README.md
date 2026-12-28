@@ -45,13 +45,13 @@ also counts what was swapped out.
 ```console
 > forgescope connections chat.exe
     PID  PROTOCOL STATE       LOCAL               REMOTE
-   9120  TCP      connected   192.168.1.20:50114  203.0.113.7:443
+   9120  TCP      connected   192.168.1.20:50114  203.0.113.7:443 (Example)
    9120  TCP      listening   127.0.0.1:6463      -
    9184  UDP      open        0.0.0.0:57810       -
 ```
 
 `forgescope monitor chat.exe --connections` reports the ones that open or close meanwhile.
-The addresses in this example are made up.
+The addresses and the owner in this example are made up.
 
 ### Which files does it use?
 
@@ -152,7 +152,9 @@ Tested means that the tests pass on Windows 11 build 26300.
   once. Seeing all of them would need administrator rights.
 - **A program can use processes with other names,** for example for a built-in browser.
   `monitor` does not add them. `forgescope ps` shows the parent of each process.
-- **Connections are shown by address,** not by name, as looking up a name would use the network.
+- **Connections show the owner of the address,** such as Amazon, if it is a well-known company.
+  Others can rent servers there, so it is often not the one behind the service. The name of the
+  server is not shown. See [decision 0008](docs/adr/0008-owners-of-addresses-from-a-list.md).
   For UDP, Windows does not tell the other side. Browsers use UDP for many websites.
 - **Games with anti-cheat can object** to any program that looks at them, even if it changes
   nothing. Do not use `watch` or `files` on them, and avoid the rest if your account matters.

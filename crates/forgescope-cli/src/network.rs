@@ -35,7 +35,7 @@ pub fn connections(target: &str, out: &mut dyn Write) -> Result<()> {
             connection.protocol,
             connection.state,
             connection.local,
-            connection.remote.as_deref().unwrap_or("-")
+            connection.other_side().as_deref().unwrap_or("-")
         )?;
     }
     Ok(())

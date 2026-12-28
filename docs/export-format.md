@@ -91,7 +91,7 @@ Then only the line with `end` is missing.
 {"type":"sample","time":0.0,"cpu_percent":null,"ram":104857600,"private":125829120,"processes":1,"threads":31,"handles":812}
 {"type":"sample","time":1.001,"cpu_percent":0.42,"ram":104923136,"private":125894656,"processes":2,"threads":38,"handles":901}
 {"time":1.001,"pid":9184,"type":"started"}
-{"time":1.001,"pid":9120,"type":"connection_opened","protocol":"TCP","state":"connected","local":"192.168.1.20:50114","remote":"203.0.113.7:443"}
+{"time":1.001,"pid":9120,"type":"connection_opened","protocol":"TCP","state":"connected","local":"192.168.1.20:50114","remote":"203.0.113.7:443","owner":null}
 {"time":1.001,"pid":9120,"type":"file_opened","path":"C:\\Users\\me\\chat.db","read":true,"write":true}
 {"type":"end","time":1.52,"reason":"cancelled"}
 ```
@@ -104,7 +104,7 @@ The first line has the type `start`. Ignore lines with a type that you do not kn
 | `sample` | What all processes use together. Memory is in bytes. `cpu_percent` is the share of all CPUs since the last sample, and `null` if there was none. `ram` is `null` if Windows does not tell |
 | `started`, `exited` | A process. `exit_code` is `null` if it is unknown |
 | `loaded`, `unloaded` | A library, with its `path` |
-| `connection_opened`, `connection_closed` | With `--connections`. `state` is `connected`, `listening`, or `open` for UDP. `remote` is `null` if there is no other side or Windows does not tell |
+| `connection_opened`, `connection_closed` | With `--connections`. `state` is `connected`, `listening`, or `open` for UDP. `remote` is `null` if there is no other side or Windows does not tell. `owner` is the company whose network it is in, `this computer`, `local network`, or `null` if it is unknown |
 | `file_opened`, `file_closed` | With `--files`. `read` and `write` tell what for |
 | `skipped` | A process that could not be followed, or not completely, with the `reason` |
 | `end` | `reason` is `stopped` after `--count` samples, `cancelled` by the user, or `exited` with the last process |

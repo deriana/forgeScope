@@ -445,7 +445,11 @@ fn connections_are_listed() {
         .collect();
     assert_eq!(rows.len(), 2, "{output}");
     assert_eq!(rows[1][..3], [&pid[..], "TCP", "connected"], "{output}");
-    assert_eq!(rows[1][4], server, "{output}");
+    assert_eq!(
+        rows[1][4..],
+        [&server[..], "(this", "computer)"],
+        "{output}"
+    );
 }
 
 #[test]
@@ -471,8 +475,8 @@ fn monitoring_reports_connections_only_if_asked() {
         });
         let times = usize::from(asked);
         for text in [
-            &format!("opened   TCP to {server}\n"),
-            &format!("closed   TCP to {server}\n"),
+            &format!("opened   TCP to {server} (this computer)\n"),
+            &format!("closed   TCP to {server} (this computer)\n"),
             "\n1 network connections opened and 1 closed.\n",
         ] {
             assert_eq!(output.matches(text).count(), times, "{text}{output}");
@@ -581,6 +585,7 @@ fn monitoring_is_recorded() {
     let connected = of_type("connection_opened");
     assert_eq!(connected.len(), 1, "{connected:?}");
     assert_eq!(connected[0]["remote"], server);
+    assert_eq!(connected[0]["owner"], "this computer");
     assert_eq!(connected[0]["protocol"], "TCP");
     let opened = of_type("file_opened");
     let opened = opened.iter().find(|r| r["path"] == data.to_str().unwrap());
