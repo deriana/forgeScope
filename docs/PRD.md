@@ -111,8 +111,7 @@ who debug their own programs may find it useful too, which is an assumption.
 7. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The CI
-passes on Windows. On Linux, one test expected a message of Windows, which is fixed but not
-confirmed by another run yet.
+passes on Windows and Linux.
 
 ## Not planned
 
