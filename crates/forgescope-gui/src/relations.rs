@@ -87,7 +87,7 @@ fn callers(uses: &Uses, notes: Option<&All>) -> Vec<Entry> {
         let own = own.filter(|note| !note.name.is_empty());
         let name = match (own, line.start) {
             (Some(note), _) => clean(&note.name),
-            (None, Some(_)) => line.place.clone(),
+            (None, Some(_)) => line.place.replacen("function at ", "Function ", 1),
             (None, None) => format!("Table in {}", line.place),
         };
         found.push((line.start, name, line.rva, 1));
@@ -245,8 +245,7 @@ pub fn draw(
                     continue;
                 }
                 let rows = entries.len() as f32 * (NODE_HEIGHT + GAP) - GAP;
-                let space = area.height() - TITLE_HEIGHT;
-                let mut top = area.top() + TITLE_HEIGHT + ((space - rows) / 2.0).max(0.0);
+                let mut top = top_of(rows, y, area, ui.clip_rect().height());
                 for (row, entry) in entries.into_iter().enumerate() {
                     let place = Rect::from_min_size(pos2(left, top), vec2(width, NODE_HEIGHT));
                     top += NODE_HEIGHT + GAP;
@@ -281,6 +280,17 @@ pub fn draw(
             }
             center_box(ui, middle, code, action);
         });
+}
+
+/// Where a side begins. It stays next to the function in the middle if it fits
+/// on the screen, and else can be scrolled from its beginning.
+fn top_of(rows: f32, middle: f32, area: Rect, visible: f32) -> f32 {
+    let first = area.top() + TITLE_HEIGHT;
+    if rows + TITLE_HEIGHT > visible {
+        return first;
+    }
+    let last = (area.bottom() - rows).max(first);
+    (middle - rows / 2.0).clamp(first, last)
 }
 
 fn center_box(ui: &Ui, place: Rect, code: &Code, action: &mut Option<Action>) {
@@ -374,6 +384,17 @@ mod tests {
             summary(&empty, None),
             "Searching who uses it. It uses nothing else."
         );
+    }
+
+    #[test]
+    fn a_short_side_stays_visible_next_to_a_long_one() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 2000.0));
+        assert_eq!(top_of(40.0, 200.0, area, 400.0), 180.0);
+        // Scrolled further down.
+        assert_eq!(top_of(40.0, 1000.0, area, 400.0), 980.0);
+        assert_eq!(top_of(40.0, 1990.0, area, 400.0), 1960.0);
+        // Its beginning and end must both be reachable.
+        assert_eq!(top_of(900.0, 1000.0, area, 400.0), TITLE_HEIGHT);
     }
 
     #[test]

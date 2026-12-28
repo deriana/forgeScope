@@ -322,6 +322,13 @@ fn a_text_leads_to_its_code_and_keeps_a_name() {
         window.type_in(&letter.to_string());
         window.see(" texts");
     }
+    // Until the last search is done, the lines can still move.
+    let started = Instant::now();
+    while !matches!(&window.app.inside.texts, Some(found) if found.part == "choose one on the") {
+        assert!(started.elapsed() < LONGEST);
+        window.frame(Vec::new());
+    }
+    window.frame(Vec::new());
     // Only one function uses it, so there is no list in between.
     window.click("Choose one on the left");
     window.see("Used in ");
