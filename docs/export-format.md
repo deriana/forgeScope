@@ -7,6 +7,8 @@
 | `forgescope watch` | `forgescope-watch` | 1 |
 | `forgescope monitor` | `forgescope-monitor` | 1 |
 
+**Record** in the window writes the format of `monitor` as well.
+
 New fields can appear without a new version, so ignore the ones you do not know. The version
 changes if a field is removed or gets another meaning.
 
@@ -98,8 +100,8 @@ The first line has the type `start`. Ignore lines with a type that you do not kn
 
 | Type | Meaning |
 |---|---|
-| `start` | What is followed. `started_at` is in milliseconds since 1970 in UTC, `interval` in seconds, and `pids` are the processes that were already there |
-| `sample` | What all processes use together. Memory is in bytes. `cpu_percent` is the share of all CPUs since the last sample, and `null` in the first one. `ram` is `null` if Windows does not tell |
+| `start` | What is followed. `started_at` is in milliseconds since 1970 in UTC, `interval` in seconds, and `pids` are the processes that were already there when the file was created |
+| `sample` | What all processes use together. Memory is in bytes. `cpu_percent` is the share of all CPUs since the last sample, and `null` if there was none. `ram` is `null` if Windows does not tell |
 | `started`, `exited` | A process. `exit_code` is `null` if it is unknown |
 | `loaded`, `unloaded` | A library, with its `path` |
 | `connection_opened`, `connection_closed` | With `--connections`. `state` is `connected`, `listening`, or `open` for UDP. `remote` is `null` if there is no other side or Windows does not tell |
@@ -107,7 +109,8 @@ The first line has the type `start`. Ignore lines with a type that you do not kn
 | `skipped` | A process that could not be followed, or not completely, with the `reason` |
 | `end` | `reason` is `stopped` after `--count` samples, `cancelled` by the user, or `exited` with the last process |
 
-`time` is in seconds since the start, and is when the change was noticed. It happened at some
+`time` is in seconds since `started_at`, and is when the change was noticed. A recording from the
+window can begin later than 0, because it counts from when the program was chosen. It happened at some
 point after the sample before. What was already open or loaded at the start is not listed, so
 something can be closed that was never opened.
 

@@ -63,7 +63,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-019 | Export what was followed in a versioned format | Should | Done |
 | PR-020 | Report the files that a process opens | Should | Done, for files that stay open for a while |
 | PR-021 | Report the network connections of a process | Should | Done, without the other side of UDP |
-| PR-022 | Follow a program in a window | Could | Done, without saving |
+| PR-022 | Follow a program in a window, and record it | Could | Done |
 | PR-023 | Report every file, however short it is open, with administrator rights | Could | Planned |
 
 ## Stages

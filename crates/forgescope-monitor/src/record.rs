@@ -83,7 +83,9 @@ impl Recorder {
             path,
         };
         let Follow { connections, files } = monitor.following();
-        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        // A recording can begin later than the monitor, whose times it uses.
+        let start = SystemTime::now().checked_sub(monitor.elapsed());
+        let since = start.and_then(|start| start.duration_since(UNIX_EPOCH).ok());
         recorder.write(&Line::Start {
             format: "forgescope-monitor",
             version: VERSION,

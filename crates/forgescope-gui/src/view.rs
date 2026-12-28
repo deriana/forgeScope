@@ -1,18 +1,24 @@
 //! Draws the window.
 
+use std::path::Path;
+use std::process::Command;
+
 use eframe::egui::{
-    CentralPanel, Context, Label, RichText, ScrollArea, SidePanel, TextEdit, TextStyle,
+    Button, CentralPanel, Context, Label, RichText, ScrollArea, SidePanel, TextEdit, TextStyle,
     TextWrapMode, Ui,
 };
 use forgescope_monitor::mebibytes;
 
-use crate::app::{App, Line, MOST_EVENTS, Session, State};
+use crate::app::{App, Line, MOST_EVENTS, Saving, Session, State};
 use crate::graph;
 
 /// What the user wants to do. It is done after drawing.
 enum Action {
     Open(String),
     Stop,
+    /// Begins or ends a recording.
+    Record(bool),
+    ShowFolder,
 }
 
 pub fn draw(app: &mut App, context: &Context) {
@@ -39,8 +45,26 @@ pub fn draw(app: &mut App, context: &Context) {
                 session.stop();
             }
         }
+        Some(Action::Record(record)) => {
+            if let Some(session) = &mut app.session {
+                session.record(record);
+            }
+        }
+        Some(Action::ShowFolder) => show_folder(&app.folder),
         None => {}
     }
+}
+
+/// Opens the folder in the file manager.
+fn show_folder(folder: &Path) {
+    let program = if cfg!(windows) {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_default();
+        Path::new(&windows).join("explorer.exe")
+    } else {
+        "xdg-open".into()
+    };
+    // The window shows the path as well, if this does not work.
+    let _ = Command::new(program).arg(folder).spawn();
 }
 
 fn programs(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
@@ -106,6 +130,7 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     if let State::Failed(reason) = &session.state {
         ui.colored_label(ui.visuals().error_fg_color, reason);
     }
+    saving(session, ui, action);
     ui.add_space(4.0);
     numbers(session, ui);
     ui.add_space(6.0);
@@ -114,9 +139,16 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
 
     ui.horizontal(|ui| {
         ui.strong("What happened");
-        ui.checkbox(&mut app.follow.connections, "Connections");
-        ui.checkbox(&mut app.follow.files, "Files")
-            .on_hover_text("Files that are only open for a moment are mostly missed.");
+        // The file says at its beginning what it contains.
+        let is_free = !matches!(session.saving, Saving::Soon | Saving::Running(_));
+        ui.add_enabled_ui(is_free, |ui| {
+            let fixed = "This cannot be changed while recording.";
+            ui.checkbox(&mut app.follow.connections, "Connections")
+                .on_disabled_hover_text(fixed);
+            ui.checkbox(&mut app.follow.files, "Files")
+                .on_hover_text("Files that are only open for a moment are mostly missed.")
+                .on_disabled_hover_text(fixed);
+        });
         ui.add(
             TextEdit::singleline(&mut app.filter)
                 .hint_text("Only with this text, such as .db")
@@ -124,6 +156,48 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
         );
     });
     events(session, &app.filter, ui);
+}
+
+/// The button for recordings, and what became of the last one.
+fn saving(session: &Session, ui: &mut Ui, action: &mut Option<Action>) {
+    ui.horizontal(|ui| {
+        if matches!(session.saving, Saving::Running(_)) && session.is_active() {
+            if ui.button("Stop recording").clicked() {
+                *action = Some(Action::Record(false));
+            }
+        } else {
+            let is_possible = session.state == State::Running && session.saving != Saving::Soon;
+            let button = ui.add_enabled(is_possible, Button::new("Record"));
+            let button = button.on_hover_text("Saves everything from now on in a new file.");
+            if button.clicked() {
+                *action = Some(Action::Record(true));
+            }
+        }
+        match &session.saving {
+            Saving::No | Saving::Soon => {}
+            Saving::Running(path) => {
+                ui.colored_label(ui.visuals().error_fg_color, "Recording");
+                file("to", path, ui);
+            }
+            Saving::Done(path) => {
+                if ui.button("Open folder").clicked() {
+                    *action = Some(Action::ShowFolder);
+                }
+                file("Saved as", path, ui);
+            }
+            Saving::Failed(reason) => {
+                let color = ui.visuals().error_fg_color;
+                ui.colored_label(color, format!("Not saved: {reason}"));
+            }
+        }
+    });
+}
+
+/// Only the name, as the end of a long path would not be visible.
+fn file(before: &str, path: &Path, ui: &mut Ui) {
+    let name = path.file_name().unwrap_or_default().display();
+    ui.add(Label::new(format!("{before} {name}")).truncate())
+        .on_hover_text(path.display().to_string());
 }
 
 fn numbers(session: &Session, ui: &mut Ui) {

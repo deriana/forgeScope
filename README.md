@@ -19,6 +19,9 @@ It only reads: it never writes to the memory of another process.
 time, and the processes, libraries, connections and files that come and go. With a name, as in
 `forgescope-gui chat.exe`, it starts right away. Everything else needs the command line.
 
+**Record** saves everything from then on in a new file in `Documents\ForgeScope`, in the same
+[format](docs/export-format.md) as `monitor --export`.
+
 ### What is it doing?
 
 ```console

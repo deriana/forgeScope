@@ -1,14 +1,17 @@
 //! What the window knows. Nothing in here draws anything.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use forgescope_monitor::{Change, Follow, Monitor, Result, Sample, Step, clean, with_code};
 use forgescope_process::list;
+
+use crate::recording::Recording;
 
 /// How long the graphs reach back, in seconds.
 pub const SPAN: f64 = 300.0;
@@ -43,12 +46,14 @@ pub struct App {
     /// Only events with this text are shown.
     pub filter: String,
     pub session: Option<Session>,
+    /// For recordings.
+    pub folder: PathBuf,
     interval: Duration,
     repaint: Repaint,
 }
 
 impl App {
-    pub fn new(repaint: Repaint, interval: Duration) -> Self {
+    pub fn new(repaint: Repaint, interval: Duration, folder: PathBuf) -> Self {
         Self {
             programs: Vec::new(),
             problem: None,
@@ -62,6 +67,7 @@ impl App {
             },
             filter: String::new(),
             session: None,
+            folder,
             interval,
             repaint,
         }
@@ -102,8 +108,21 @@ impl App {
             name,
             self.follow,
             self.interval,
+            self.folder.clone(),
             Arc::clone(&self.repaint),
         ));
+    }
+
+    /// Completes a recording before the window closes.
+    pub fn close(&mut self) {
+        if let Some(mut session) = self.session.take() {
+            session.stop();
+            let is_writing = matches!(session.saving, Saving::Soon | Saving::Running(_));
+            if let (true, Some(worker)) = (is_writing, session.worker.take()) {
+                // If it has failed, there is nothing left to do.
+                let _ = worker.join();
+            }
+        }
     }
 }
 
@@ -132,6 +151,17 @@ pub enum State {
     Failed(String),
 }
 
+/// What the user knows about a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Saving {
+    No,
+    /// It begins or ends with the next sample.
+    Soon,
+    Running(PathBuf),
+    Done(PathBuf),
+    Failed(String),
+}
+
 pub struct Line {
     /// In seconds since the start.
     pub time: f64,
@@ -145,10 +175,12 @@ pub struct Session {
     /// With the time in seconds, for as long as the graphs reach back.
     pub samples: VecDeque<(f64, Sample)>,
     pub events: VecDeque<Line>,
+    pub saving: Saving,
     /// Whether there was more than one process. Then events name theirs.
     plural: bool,
     control: Arc<Control>,
     messages: Receiver<Message>,
+    worker: Option<JoinHandle<()>>,
 }
 
 /// What the thread has to do.
@@ -156,6 +188,7 @@ struct Control {
     stop: AtomicBool,
     connections: AtomicBool,
     files: AtomicBool,
+    record: AtomicBool,
 }
 
 impl Control {
@@ -174,27 +207,35 @@ impl Control {
 }
 
 enum Message {
+    Saving(Saving),
     Step(Step),
     Ended(Option<u32>),
     Failed(String),
 }
 
 impl Session {
-    fn start(name: &str, follow: Follow, interval: Duration, repaint: Repaint) -> Self {
+    fn start(
+        name: &str,
+        follow: Follow,
+        interval: Duration,
+        folder: PathBuf,
+        repaint: Repaint,
+    ) -> Self {
         let control = Arc::new(Control {
             stop: AtomicBool::new(false),
             connections: AtomicBool::new(follow.connections),
             files: AtomicBool::new(follow.files),
+            record: AtomicBool::new(false),
         });
         let (sender, messages) = channel();
         let (target, shared) = (name.to_owned(), Arc::clone(&control));
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let send = |message| {
                 // Nobody listens anymore if the user chose another program.
                 let _ = sender.send(message);
                 repaint();
             };
-            if let Err(error) = work(&target, &shared, interval, &send) {
+            if let Err(error) = work(&target, &shared, interval, &folder, &send) {
                 send(Message::Failed(error.to_string()));
             }
         });
@@ -203,14 +244,22 @@ impl Session {
             state: State::Starting,
             samples: VecDeque::new(),
             events: VecDeque::new(),
+            saving: Saving::No,
             plural: false,
             control,
             messages,
+            worker: Some(worker),
         }
     }
 
     pub fn is_active(&self) -> bool {
         matches!(self.state, State::Starting | State::Running)
+    }
+
+    /// Begins or ends a recording.
+    pub fn record(&mut self, record: bool) {
+        self.saving = Saving::Soon;
+        self.control.record.store(record, Ordering::Relaxed);
     }
 
     /// What was found so far stays.
@@ -220,8 +269,12 @@ impl Session {
     }
 
     fn receive(&mut self) {
-        while self.is_active() {
+        loop {
             match self.messages.try_recv() {
+                Ok(Message::Saving(saving)) => self.saving = saving,
+                Err(TryRecvError::Empty) => return,
+                // The user has stopped and does not expect anything new.
+                Ok(_) if !self.is_active() => {}
                 Ok(Message::Step(step)) => self.add(step),
                 Ok(Message::Ended(code)) => {
                     self.state = State::Ended(if self.plural {
@@ -231,14 +284,19 @@ impl Session {
                     });
                 }
                 Ok(Message::Failed(reason)) => self.state = State::Failed(reason),
-                Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
-                    self.state = State::Failed("following it has failed unexpectedly".into());
+                    if self.is_active() {
+                        self.state = State::Failed("following it has failed unexpectedly".into());
+                    }
+                    // It has ended right before the user wanted a recording.
+                    if self.saving == Saving::Soon {
+                        self.saving = Saving::No;
+                    }
+                    return;
                 }
             }
         }
     }
-
     fn add(&mut self, step: Step) {
         self.state = State::Running;
         let time = step.time.as_secs_f64();
@@ -271,19 +329,42 @@ fn work(
     target: &str,
     control: &Control,
     interval: Duration,
+    folder: &Path,
     send: &impl Fn(Message),
 ) -> Result<()> {
     let (mut monitor, mut step) = Monitor::start(target, control.follow())?;
+    let mut recording: Option<Recording> = None;
+    let finish = |recording: &mut Option<Recording>, time, reason| {
+        if let Some(recording) = recording.take() {
+            send(Message::Saving(match recording.finish(time, reason) {
+                Ok(path) => Saving::Done(path),
+                Err(error) => Saving::Failed(error.to_string()),
+            }));
+        }
+    };
     loop {
+        if control.record.load(Ordering::Relaxed) {
+            // Problems with the file do not end anything else.
+            if let Err(error) = save(&step, &mut recording, folder, &monitor, interval, send) {
+                recording = None;
+                control.record.store(false, Ordering::Relaxed);
+                send(Message::Saving(Saving::Failed(error.to_string())));
+            }
+        } else {
+            finish(&mut recording, monitor.elapsed(), "cancelled");
+        }
+
         let next = step.time + interval;
         let is_over = step.sample.is_none();
         send(Message::Step(step));
         if is_over {
+            finish(&mut recording, monitor.elapsed(), "exited");
             send(Message::Ended(monitor.exit_code()));
             return Ok(());
         }
         loop {
             if control.stop.load(Ordering::Relaxed) {
+                finish(&mut recording, monitor.elapsed(), "cancelled");
                 return Ok(());
             }
             let left = next.saturating_sub(monitor.elapsed());
@@ -292,7 +373,38 @@ fn work(
             }
             thread::sleep(left.min(POLL));
         }
-        monitor.follow(control.follow());
-        step = monitor.step()?;
+        // The first line of a file says what is followed.
+        if recording.is_none() {
+            monitor.follow(control.follow());
+        }
+        step = match monitor.step() {
+            Ok(step) => step,
+            Err(error) => {
+                // What was written so far is still useful.
+                if let Some(recording) = recording {
+                    send(Message::Saving(Saving::Done(recording.path)));
+                }
+                return Err(error);
+            }
+        };
     }
+}
+
+/// Writes to the current file, or begins a new one.
+fn save(
+    step: &Step,
+    recording: &mut Option<Recording>,
+    folder: &Path,
+    monitor: &Monitor,
+    interval: Duration,
+    send: &impl Fn(Message),
+) -> Result<()> {
+    if let Some(running) = recording {
+        return running.add(step);
+    }
+    let mut started = Recording::start(folder, monitor, interval)?;
+    started.add(step)?;
+    send(Message::Saving(Saving::Running(started.path.clone())));
+    *recording = Some(started);
+    Ok(())
 }

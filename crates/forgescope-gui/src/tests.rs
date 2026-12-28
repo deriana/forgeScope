@@ -1,13 +1,17 @@
 //! Uses the window like a person does, by what it shows, but without opening it.
 //! The followed program is the one that runs the tests.
 
+use std::fs;
 use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
 
-use crate::app::{App, MOST_EVENTS, State};
+use serde_json::Value;
+
+use crate::app::{App, MOST_EVENTS, Saving, State};
 use crate::view;
 
 struct Window {
@@ -30,8 +34,12 @@ fn collect(shape: &Shape, texts: &mut Vec<(String, Rect)>) {
 
 impl Window {
     fn open() -> Self {
+        Self::saving_to(PathBuf::new())
+    }
+
+    fn saving_to(folder: PathBuf) -> Self {
         Self {
-            app: App::new(Arc::new(|| {}), Duration::from_millis(50)),
+            app: App::new(Arc::new(|| {}), Duration::from_millis(50), folder),
             context: Context::default(),
             texts: Vec::new(),
         }
@@ -169,6 +177,97 @@ fn results_stay_after_stopping() {
     assert_eq!(session.samples.len(), samples);
     window.click("Follow again");
     window.see("Following for");
+}
+
+/// An empty folder for one test.
+fn new_folder(test: &str) -> PathBuf {
+    let name = format!("forgescope-{}-{test}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    let _ = fs::remove_dir_all(&folder);
+    folder
+}
+
+fn records(path: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(path).unwrap();
+    let lines = text.lines();
+    lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_recording_contains_what_happens_meanwhile() {
+    let folder = new_folder("recording");
+    let mut window = Window::saving_to(folder.clone());
+    window.follow_self();
+    let before = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let before = before.local_addr().unwrap().to_string();
+    window.see(&format!("opened   UDP on {before}"));
+
+    window.click("Record");
+    let first = folder.join(format!("{} 1.jsonl", own_name()));
+    window.see("Recording");
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap().to_string();
+    window.see(&format!("opened   UDP on {address}"));
+    window.click("Stop recording");
+    window.see(&format!("Saved as {} 1.jsonl", own_name()));
+
+    let saved = records(&first);
+    assert_eq!(saved[0]["format"], "forgescope-monitor");
+    assert_eq!(saved[0]["program"], own_name());
+    assert_eq!(saved[1]["type"], "sample");
+    let opened = |local: &str| {
+        saved
+            .iter()
+            .any(|r| r["type"] == "connection_opened" && r["local"] == local)
+    };
+    assert!(opened(&address));
+    // This was before the recording.
+    assert!(!opened(&before));
+    let last = saved.last().unwrap();
+    assert_eq!([&last["type"], &last["reason"]], ["end", "cancelled"]);
+
+    // The next one gets a file of its own, which is complete after closing.
+    window.click("Record");
+    window.see("Recording");
+    window.app.close();
+    let second = records(&folder.join(format!("{} 2.jsonl", own_name())));
+    assert_eq!(second.last().unwrap()["type"], "end");
+    assert_eq!(records(&first).len(), saved.len());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn stopping_completes_the_recording() {
+    let folder = new_folder("stopping");
+    let mut window = Window::saving_to(folder.clone());
+    window.follow_self();
+    window.click("Record");
+    window.see("Recording");
+    window.click("Stop");
+    window.see("Saved as");
+    window.see("Stopped after");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn following_goes_on_if_nothing_can_be_saved() {
+    let folder = new_folder("blocked");
+    fs::write(&folder, "a file instead of a folder").unwrap();
+    let mut window = Window::saving_to(folder.clone());
+    window.follow_self();
+    window.click("Record");
+    window.see("Not saved:");
+    let session = window.app.session.as_ref().unwrap();
+    assert!(matches!(session.saving, Saving::Failed(_)));
+    let samples = session.samples.len();
+    while window.app.session.as_ref().unwrap().samples.len() < samples + 2 {
+        window.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    window.see("Following for");
+    fs::remove_file(folder).unwrap();
 }
 
 #[test]

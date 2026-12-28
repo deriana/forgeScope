@@ -16,5 +16,8 @@ eframe.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

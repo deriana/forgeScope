@@ -26,8 +26,10 @@ egui, in a program of its own called `forgescope-gui`.
 - A thread of its own follows the program. A slow answer from Windows does not stop the window.
 - Files are only followed after a click, for the reason in
   [decision 0006](0006-open-files-from-handles.md).
-- The graphs show the last five minutes, and the last 10,000 events are kept. A long recording
-  is the job of `monitor --export`.
+- The graphs show the last five minutes, and the last 10,000 events are kept. A recording has no
+  such limit. It has the format of `monitor --export` and always gets a new file in the documents
+  folder, so that no dialog and no further package is needed.
+- What is followed cannot be changed while recording, because the file says it at its beginning.
 - The tests find texts in what is drawn and click on them, without opening a window.
 
 ## Consequences
@@ -37,4 +39,4 @@ egui, in a program of its own called `forgescope-gui`.
   it. This was only looked at on one computer.
 - In one measurement, following and drawing together took about 50 ms of CPU time for each
   second while visible, and 20 ms while minimized.
-- The window cannot save anything yet.
+- A recording grows until it is stopped, and the folder is not cleaned up.

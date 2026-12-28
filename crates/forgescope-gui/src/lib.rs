@@ -5,10 +5,12 @@
 
 mod app;
 mod graph;
+mod recording;
 #[cfg(all(test, windows))]
 mod tests;
 mod view;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +25,18 @@ impl eframe::App for Window {
     fn update(&mut self, context: &Context, _: &mut eframe::Frame) {
         view::draw(&mut self.0, context);
     }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.0.close();
+    }
+}
+
+/// Where recordings are saved.
+fn folder() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let documents = home.join("Documents");
+    let place = if documents.is_dir() { documents } else { home };
+    place.join("ForgeScope")
 }
 
 /// Shows the window until the user closes it. `program` is followed from the
@@ -40,7 +54,7 @@ pub fn run(program: Option<String>) -> eframe::Result {
         Box::new(|creation| {
             let context = creation.egui_ctx.clone();
             let repaint = Arc::new(move || context.request_repaint());
-            let mut app = app::App::new(repaint, INTERVAL);
+            let mut app = app::App::new(repaint, INTERVAL, folder());
             if let Some(program) = program {
                 app.open(&program);
             }
