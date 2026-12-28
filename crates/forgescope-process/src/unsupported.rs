@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::{Architecture, Error, Module, ProcessInfo, Region, Result, Socket, Usage};
+use crate::{Architecture, Error, FileList, Module, ProcessInfo, Region, Result, Socket, Usage};
 
 fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported {
@@ -78,6 +78,20 @@ impl Process {
     }
 
     pub fn modules(&self) -> Result<Vec<Module>> {
+        match *self {}
+    }
+}
+
+/// Cannot be created on this system.
+#[derive(Debug)]
+pub enum Files {}
+
+impl Files {
+    pub fn new(process: &Process) -> Result<Self> {
+        match *process {}
+    }
+
+    pub fn list(&mut self) -> Result<FileList> {
         match *self {}
     }
 }

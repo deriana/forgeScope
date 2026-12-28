@@ -3,6 +3,7 @@
 //! It first prints the address of the health. Then it runs the commands that it
 //! reads from its input and answers each one with the health after it.
 
+use std::fs::File;
 use std::hint::black_box;
 use std::io::{BufRead, stdin};
 use std::net::TcpStream;
@@ -104,10 +105,60 @@ mod library {
     pub fn unload(_library: usize) {}
 }
 
+/// Waits until something in the directory gets another name, which never
+/// happens. Meanwhile the handle of the directory is busy.
+#[cfg(windows)]
+fn wait_for_change(directory: &str) {
+    use std::ffi::c_void;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReadDirectoryChangesW(
+            directory: *mut c_void,
+            buffer: *mut u32,
+            size: u32,
+            subdirectories: i32,
+            filter: u32,
+            returned: *mut u32,
+            overlapped: *mut c_void,
+            completion: *mut c_void,
+        ) -> i32;
+    }
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_NOTIFY_CHANGE_DIR_NAME: u32 = 2;
+
+    let directory = File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(directory)
+        .expect("the directory exists");
+    let (mut buffer, mut returned) = ([0; 256], 0);
+    // SAFETY: the handle is open, and `buffer` and `returned` are writable
+    // until the call returns.
+    unsafe {
+        ReadDirectoryChangesW(
+            directory.as_raw_handle(),
+            buffer.as_mut_ptr(),
+            size_of_val(&buffer) as u32,
+            0,
+            FILE_NOTIFY_CHANGE_DIR_NAME,
+            &mut returned,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+}
+
+#[cfg(not(windows))]
+fn wait_for_change(_directory: &str) {}
+
 fn main() {
     let mut memory = Vec::new();
     let mut library = 0;
     let mut connection = None;
+    let mut file = None;
     let mut player = Box::new(Player {
         experience: 1200,
         gold: 350,
@@ -131,13 +182,23 @@ fn main() {
             "library" => library = library::load(),
             "unload" => library::unload(library),
             "disconnect" => connection = None,
+            "close" => file = None,
             "exit" => return,
-            other => match other.strip_prefix("connect ") {
-                Some(address) => connection = TcpStream::connect(address).ok(),
-                None => panic!("unknown command: {other}"),
+            other => match other.split_once(' ') {
+                Some(("connect", address)) => connection = TcpStream::connect(address).ok(),
+                Some(("open", path)) => {
+                    file = File::options().read(true).write(true).open(path).ok()
+                }
+                Some(("wait", directory)) => {
+                    let directory = directory.to_owned();
+                    thread::spawn(move || wait_for_change(&directory));
+                    // Give it the time to begin.
+                    thread::sleep(Duration::from_millis(100));
+                }
+                _ => panic!("unknown command: {other}"),
             },
         }
         println!("{}", player.health);
     }
-    black_box((player, memory, connection));
+    black_box((player, memory, connection, file));
 }

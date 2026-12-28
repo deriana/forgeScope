@@ -1,5 +1,6 @@
 //! The Windows backend. The design follows the one of MemForge.
 
+mod files;
 mod network;
 
 use std::io;
@@ -40,6 +41,7 @@ use crate::{
     check_read,
 };
 
+pub use files::Files;
 pub use network::sockets;
 
 /// Page size of every architecture Windows 10 and 11 run on.

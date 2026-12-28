@@ -1,7 +1,8 @@
 //! Read-only access to processes, their memory and their modules.
 //!
-//! Nothing in this crate can change another process: it never asks the OS for
-//! the right to write.
+//! Nothing in this crate changes another process. `Process` does not even have
+//! the right to. `Files` needs one that could be misused, to copy handles, and
+//! only makes copies without any rights.
 
 use std::fmt;
 use std::io;
@@ -14,9 +15,9 @@ mod unsupported;
 mod windows;
 
 #[cfg(not(windows))]
-pub use unsupported::{Process, cpu_count, list, sockets};
+pub use unsupported::{Files, Process, cpu_count, list, sockets};
 #[cfg(windows)]
-pub use windows::{Process, cpu_count, list, sockets};
+pub use windows::{Files, Process, cpu_count, list, sockets};
 
 /// The most bytes that one read may ask for.
 pub const MAX_READ: usize = 16 * 1024 * 1024;
@@ -190,6 +191,24 @@ pub struct Usage {
     pub private: u64,
     /// Open files, windows, events and so on.
     pub handles: u32,
+}
+
+/// A file that a process has open, and what for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OpenFile {
+    pub path: PathBuf,
+    pub read: bool,
+    pub write: bool,
+}
+
+/// The open files of a process at one moment, without directories. A file is
+/// there once for each time that it is open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileList {
+    pub files: Vec<OpenFile>,
+    /// How many handles could not be identified, mostly because they are busy.
+    /// Some may stand for directories.
+    pub unknown: usize,
 }
 
 /// One end of a network connection, or something that waits for one.

@@ -2,12 +2,15 @@
 
 mod common;
 
+use std::fs::{self, File};
 use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::time::Duration;
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use common::{Fixture, NAME};
 use forgescope_binary::Binary;
-use forgescope_process::{Error, Process, RegionKind, Socket, SocketKind, list, sockets};
+use forgescope_process::{Error, Files, Process, RegionKind, Socket, SocketKind, list, sockets};
 
 #[test]
 fn the_fixture_is_listed() {
@@ -43,6 +46,63 @@ fn sockets_are_listed_with_both_sides() {
         drop(udp);
         assert!(!has(SocketKind::Udp, local));
     }
+}
+
+/// A new file in a new directory, both for one test only.
+fn new_file(test: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("saved game.txt");
+    fs::write(&path, "text").unwrap();
+    path
+}
+
+#[test]
+fn open_files_are_listed_with_their_access() {
+    let path = new_file("open_files");
+    let process = Process::open(std::process::id()).unwrap();
+    let mut files = Files::new(&process).unwrap();
+    let mut access = || -> Vec<(bool, bool)> {
+        let list = files.list().unwrap();
+        let same = list.files.iter().filter(|file| file.path == path);
+        same.map(|file| (file.read, file.write)).collect()
+    };
+    assert_eq!(access(), []);
+    let read = File::open(&path).unwrap();
+    assert_eq!(access(), [(true, false)]);
+    let append = File::options().append(true).open(&path).unwrap();
+    let both = File::options().read(true).write(true).open(&path).unwrap();
+    assert_eq!(access(), [(false, true), (true, false), (true, true)]);
+    drop((read, append));
+    assert_eq!(access(), [(true, true)]);
+    drop(both);
+    // No copy is left behind, which would prevent this.
+    assert_eq!(access(), []);
+    let alone = File::options().read(true).share_mode(0).open(&path);
+    assert!(alone.is_ok(), "{alone:?}");
+}
+
+#[test]
+fn a_busy_handle_does_not_stop_the_list() {
+    let path = new_file("busy_handle");
+    let mut fixture = Fixture::start();
+    fixture.send(&format!("wait {}", path.parent().unwrap().display()));
+    fixture.answer();
+    fixture.send(&format!("open {}", path.display()));
+    fixture.answer();
+
+    let mut files = Files::new(&fixture.open()).unwrap();
+    let list = files.list().unwrap();
+    assert_eq!(list.unknown, 1, "{list:?}");
+    assert!(list.files.iter().any(|file| file.path == path), "{list:?}");
+    // It is known from now on.
+    let start = Instant::now();
+    assert_eq!(files.list().unwrap(), list);
+    assert!(start.elapsed() < Duration::from_millis(400));
+
+    // Neither the program nor its end is affected.
+    fixture.send("exit");
+    assert!(fixture.wait_for_exit());
 }
 
 #[test]
