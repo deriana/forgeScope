@@ -2,11 +2,12 @@
 
 mod common;
 
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::time::Duration;
 
 use common::{Fixture, NAME};
 use forgescope_binary::Binary;
-use forgescope_process::{Error, Process, RegionKind, list};
+use forgescope_process::{Error, Process, RegionKind, Socket, SocketKind, list, sockets};
 
 #[test]
 fn the_fixture_is_listed() {
@@ -17,6 +18,31 @@ fn the_fixture_is_listed() {
     assert!(found.threads >= 1);
     assert_eq!(found.parent_pid, std::process::id());
     assert!(found.path.as_ref().unwrap().ends_with(NAME));
+}
+
+#[test]
+fn sockets_are_listed_with_both_sides() {
+    let pid = std::process::id();
+    let has = |kind, local| sockets().unwrap().contains(&Socket { pid, kind, local });
+    for host in ["127.0.0.1:0", "[::1]:0"] {
+        let listener = TcpListener::bind(host).unwrap();
+        let server = listener.local_addr().unwrap();
+        assert!(has(SocketKind::Listening, server));
+
+        let stream = TcpStream::connect(server).unwrap();
+        let client = stream.local_addr().unwrap();
+        assert!(has(SocketKind::Connected(server), client));
+        assert!(has(SocketKind::Connected(client), server));
+        // The other side still has to close it as well.
+        drop(stream);
+        assert!(!has(SocketKind::Connected(server), client));
+
+        let udp = UdpSocket::bind(host).unwrap();
+        let local = udp.local_addr().unwrap();
+        assert!(has(SocketKind::Udp, local));
+        drop(udp);
+        assert!(!has(SocketKind::Udp, local));
+    }
 }
 
 #[test]

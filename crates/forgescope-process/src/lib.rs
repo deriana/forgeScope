@@ -5,6 +5,7 @@
 
 use std::fmt;
 use std::io;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 #[cfg(not(windows))]
@@ -13,9 +14,9 @@ mod unsupported;
 mod windows;
 
 #[cfg(not(windows))]
-pub use unsupported::{Process, cpu_count, list};
+pub use unsupported::{Process, cpu_count, list, sockets};
 #[cfg(windows)]
-pub use windows::{Process, cpu_count, list};
+pub use windows::{Process, cpu_count, list, sockets};
 
 /// The most bytes that one read may ask for.
 pub const MAX_READ: usize = 16 * 1024 * 1024;
@@ -189,6 +190,30 @@ pub struct Usage {
     pub private: u64,
     /// Open files, windows, events and so on.
     pub handles: u32,
+}
+
+/// One end of a network connection, or something that waits for one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Socket {
+    pub pid: u32,
+    pub kind: SocketKind,
+    pub local: SocketAddr,
+}
+
+/// What a socket is used for, with the address of the other side if known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SocketKind {
+    /// TCP, ready to transfer data.
+    Connected(SocketAddr),
+    /// TCP, without an answer from the other side so far.
+    Connecting(SocketAddr),
+    /// TCP, after one side has ended the connection.
+    Closing(SocketAddr),
+    /// TCP, waiting for others to connect.
+    Listening,
+    /// The OS does not tell who the other side is, as each packet can go to
+    /// another one.
+    Udp,
 }
 
 /// Rejects reads that are too large or that wrap around the address space.

@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::{Architecture, Error, Module, ProcessInfo, Region, Result, Usage};
+use crate::{Architecture, Error, Module, ProcessInfo, Region, Result, Socket, Usage};
 
 fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported {
@@ -13,6 +13,10 @@ fn unsupported<T>() -> Result<T> {
 }
 
 pub fn list() -> Result<Vec<ProcessInfo>> {
+    unsupported()
+}
+
+pub fn sockets() -> Result<Vec<Socket>> {
     unsupported()
 }
 

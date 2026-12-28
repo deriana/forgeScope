@@ -1,5 +1,7 @@
 //! The Windows backend. The design follows the one of MemForge.
 
+mod network;
+
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
@@ -37,6 +39,8 @@ use crate::{
     Architecture, Error, Module, Permissions, ProcessInfo, Region, RegionKind, Result, Usage,
     check_read,
 };
+
+pub use network::sockets;
 
 /// Page size of every architecture Windows 10 and 11 run on.
 const PAGE_SIZE: usize = 4096;
