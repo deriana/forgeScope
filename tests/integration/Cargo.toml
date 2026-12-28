@@ -1,0 +1,22 @@
+[package]
+name = "forgescope-integration-tests"
+description = "Tests against a program with known behavior"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "forgescope-fixture"
+path = "src/main.rs"
+
+[dev-dependencies]
+clap.workspace = true
+forgescope-binary.workspace = true
+forgescope-cli.workspace = true
+forgescope-debug.workspace = true
+forgescope-process.workspace = true
+
+[lints]
+workspace = true
