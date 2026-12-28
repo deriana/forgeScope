@@ -6,6 +6,7 @@
 use std::hint::black_box;
 use std::io::{BufRead, stdin};
 use std::thread;
+use std::time::{Duration, Instant};
 
 #[repr(C)]
 #[derive(Clone)]
@@ -60,7 +61,51 @@ fn erase(player: &mut Player) {
     player.health = 0;
 }
 
+/// Keeps one CPU busy.
+fn work() {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(500) {
+        black_box(start);
+    }
+}
+
+#[cfg(windows)]
+mod library {
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+        fn FreeLibrary(library: *mut c_void) -> i32;
+    }
+
+    /// A small library that nothing else here uses.
+    const NAME: &CStr = c"version.dll";
+
+    pub fn load() -> usize {
+        // SAFETY: the name ends with NUL, and this library of Windows can be
+        // loaded at any time.
+        unsafe { LoadLibraryA(NAME.as_ptr()) as usize }
+    }
+
+    pub fn unload(library: usize) {
+        // SAFETY: it comes from `load`, and nothing uses it.
+        unsafe { FreeLibrary(library as *mut c_void) };
+    }
+}
+
+#[cfg(not(windows))]
+mod library {
+    pub fn load() -> usize {
+        0
+    }
+
+    pub fn unload(_library: usize) {}
+}
+
 fn main() {
+    let mut memory = Vec::new();
+    let mut library = 0;
     let mut player = Box::new(Player {
         experience: 1200,
         gold: 350,
@@ -78,10 +123,15 @@ fn main() {
             "look" => _ = look(&player),
             "erase" => erase(&mut player),
             "thread" => thread::scope(|scope| _ = scope.spawn(|| hit(&mut player))),
+            "work" => work(),
+            // Not zero, because the OS would not provide the memory yet.
+            "allocate" => memory.push(vec![1u8; 64 << 20]),
+            "library" => library = library::load(),
+            "unload" => library::unload(library),
             "exit" => return,
             other => panic!("unknown command: {other}"),
         }
         println!("{}", player.health);
     }
-    black_box(player);
+    black_box((player, memory));
 }

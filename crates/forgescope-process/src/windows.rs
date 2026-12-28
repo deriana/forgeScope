@@ -3,9 +3,10 @@
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -16,19 +17,23 @@ use windows_sys::Win32::System::Memory::{
     PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
     PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQueryEx,
 };
-use windows_sys::Win32::System::ProcessStatus::K32GetModuleFileNameExW;
+use windows_sys::Win32::System::ProcessStatus::{
+    K32GetModuleFileNameExW, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows_sys::Win32::System::SystemInformation::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_ARMNT,
     IMAGE_FILE_MACHINE_I386, IMAGE_FILE_MACHINE_UNKNOWN,
 };
 use windows_sys::Win32::System::Threading::{
-    IsWow64Process2, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_QUERY_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_VM_READ,
-    QueryFullProcessImageNameW, WaitForSingleObject,
+    ALL_PROCESSOR_GROUPS, GetActiveProcessorCount, GetExitCodeProcess, GetProcessHandleCount,
+    GetProcessTimes, IsWow64Process2, OpenProcess, PROCESS_ACCESS_RIGHTS,
+    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_VM_READ, QueryFullProcessImageNameW, WaitForSingleObject,
 };
 
 use crate::{
-    Architecture, Error, Module, Permissions, ProcessInfo, Region, RegionKind, Result, check_read,
+    Architecture, Error, Module, Permissions, ProcessInfo, Region, RegionKind, Result, Usage,
+    check_read,
 };
 
 /// Page size of every architecture Windows 10 and 11 run on.
@@ -36,6 +41,28 @@ const PAGE_SIZE: usize = 4096;
 
 /// Lists the processes that are visible to the current user.
 pub fn list() -> Result<Vec<ProcessInfo>> {
+    let processes = snapshot()?.into_iter().map(|entry| {
+        let pid = entry.th32ProcessID;
+        // Many processes do not allow even this. They are still listed.
+        let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok();
+        ProcessInfo {
+            pid,
+            parent_pid: entry.th32ParentProcessID,
+            name: from_wide(&entry.szExeFile),
+            path: handle.as_ref().and_then(image_path),
+            architecture: handle.as_ref().and_then(architecture),
+        }
+    });
+    Ok(processes.collect())
+}
+
+/// How many threads can run at the same time.
+pub fn cpu_count() -> u32 {
+    // SAFETY: the call takes no pointers.
+    unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }
+}
+
+fn snapshot() -> Result<Vec<PROCESSENTRY32W>> {
     let failed = || Error::os("list processes", io::Error::last_os_error());
     // SAFETY: the call takes no pointers.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -56,16 +83,7 @@ pub fn list() -> Result<Vec<ProcessInfo>> {
     }
     let mut processes = Vec::new();
     loop {
-        let pid = entry.th32ProcessID;
-        // Many processes do not allow even this. They are still listed.
-        let handle = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok();
-        processes.push(ProcessInfo {
-            pid,
-            parent_pid: entry.th32ParentProcessID,
-            name: from_wide(&entry.szExeFile),
-            path: handle.as_ref().and_then(image_path),
-            architecture: handle.as_ref().and_then(architecture),
-        });
+        processes.push(entry);
         // SAFETY: as for the first call.
         if unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } == 0 {
             return Ok(processes);
@@ -114,8 +132,76 @@ impl Process {
     }
 
     pub fn has_exited(&self) -> bool {
+        self.wait(Duration::ZERO)
+    }
+
+    /// Waits for the process to exit. Returns `false` if it is still running
+    /// after `timeout`, which can be 49 days at most.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        // The largest number would mean to wait forever.
+        let millis = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
         // SAFETY: the handle is open and allows synchronisation.
-        unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+        unsafe { WaitForSingleObject(self.handle.as_raw_handle(), millis) == WAIT_OBJECT_0 }
+    }
+
+    /// `None` while the process is running.
+    pub fn exit_code(&self) -> Option<u32> {
+        let mut code = 0;
+        // SAFETY: the handle is open and `code` is writable.
+        let found = unsafe { GetExitCodeProcess(self.handle.as_raw_handle(), &mut code) } != 0;
+        // The code of a running process looks like any other.
+        (found && self.has_exited()).then_some(code)
+    }
+
+    pub fn usage(&self) -> Result<Usage> {
+        let failed = |error| {
+            if self.has_exited() {
+                Error::ProcessExited(self.pid)
+            } else {
+                Error::os("measure what the process uses", error)
+            }
+        };
+        let handle = self.handle.as_raw_handle();
+        let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+        // SAFETY: the handle is open and all four times are writable.
+        if unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }
+            == 0
+        {
+            return Err(failed(io::Error::last_os_error()));
+        }
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+        // SAFETY: the handle is open and `memory` is writable with the given
+        // size, which tells Windows that it is the extended structure.
+        if unsafe {
+            K32GetProcessMemoryInfo(
+                handle,
+                (&raw mut memory).cast(),
+                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            )
+        } == 0
+        {
+            return Err(failed(io::Error::last_os_error()));
+        }
+        let mut handles = 0;
+        // SAFETY: the handle is open and `handles` is writable.
+        if unsafe { GetProcessHandleCount(handle, &mut handles) } == 0 {
+            return Err(failed(io::Error::last_os_error()));
+        }
+        // Only the list of all processes knows the number of threads. The other
+        // calls also succeed after the end, but then it is not listed anymore.
+        let threads = snapshot()?
+            .iter()
+            .find(|entry| entry.th32ProcessID == self.pid)
+            .map(|entry| entry.cntThreads)
+            .filter(|_| !self.has_exited())
+            .ok_or(Error::ProcessExited(self.pid))?;
+        Ok(Usage {
+            cpu_time: duration(kernel) + duration(user),
+            ram: memory.WorkingSetSize as u64,
+            private: memory.PrivateUsage as u64,
+            threads,
+            handles,
+        })
     }
 
     /// Everything that is reserved or committed. The process keeps running, so
@@ -335,6 +421,12 @@ fn os_code(error: &io::Error) -> Option<u32> {
     error.raw_os_error().map(i32::cast_unsigned)
 }
 
+/// Windows counts in steps of 100 nanoseconds.
+fn duration(time: FILETIME) -> Duration {
+    let steps = u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    Duration::from_micros(steps / 10) + Duration::from_nanos(steps % 10 * 100)
+}
+
 /// Decodes text up to the first NUL.
 fn from_wide(text: &[u16]) -> String {
     let len = text
@@ -347,6 +439,20 @@ fn from_wide(text: &[u16]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_are_translated() {
+        let time = |high, low| {
+            duration(FILETIME {
+                dwLowDateTime: low,
+                dwHighDateTime: high,
+            })
+        };
+        assert_eq!(time(0, 10_000_003), Duration::new(1, 300));
+        assert_eq!(time(1, 0), Duration::new(429, 496_729_600));
+        // Damaged times must not overflow.
+        time(u32::MAX, u32::MAX);
+    }
 
     #[test]
     fn protection_flags_are_translated() {

@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{Fixture, NAME};
 use forgescope_binary::Binary;
 use forgescope_process::{Error, Process, RegionKind, list};
@@ -94,6 +96,40 @@ fn a_process_that_ended_is_reported() {
     assert!(matches!(process.read(fixture.health, 4), Err(Error::ProcessExited(p)) if p == pid));
     assert!(matches!(process.regions(), Err(Error::ProcessExited(p)) if p == pid));
     assert!(matches!(Process::open(pid), Err(Error::ProcessNotFound(p)) if p == pid));
+}
+
+#[test]
+fn work_and_memory_are_measured() {
+    let mut fixture = Fixture::start();
+    let process = fixture.open();
+    let before = process.usage().unwrap();
+    assert!(before.threads >= 1 && before.handles > 0 && before.ram > 0);
+
+    fixture.send("work");
+    fixture.answer();
+    let after = process.usage().unwrap();
+    // The other tests need the CPU as well, so it can be less than 500 ms.
+    let used = after.cpu_time - before.cpu_time;
+    assert!(used >= Duration::from_millis(100), "{used:?}");
+    assert!(used <= Duration::from_millis(1000), "{used:?}");
+
+    fixture.send("allocate");
+    fixture.answer();
+    let after = process.usage().unwrap();
+    assert!(after.private - before.private >= 64 << 20, "{after:?}");
+    assert!(after.ram - before.ram >= 60 << 20, "{after:?}");
+}
+
+#[test]
+fn the_end_can_be_waited_for() {
+    let mut fixture = Fixture::start();
+    let process = fixture.open();
+    assert!(!process.wait(Duration::from_millis(20)));
+    assert_eq!(process.exit_code(), None);
+    fixture.send("exit");
+    assert!(process.wait(Duration::from_secs(5)));
+    assert_eq!(process.exit_code(), Some(0));
+    assert!(matches!(process.usage(), Err(Error::ProcessExited(_))));
 }
 
 #[test]

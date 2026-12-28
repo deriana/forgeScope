@@ -1,7 +1,9 @@
 //! Stands in for the backend on systems that do not have one yet, so that
 //! inspecting files still works there.
 
-use crate::{Architecture, Error, Module, ProcessInfo, Region, Result};
+use std::time::Duration;
+
+use crate::{Architecture, Error, Module, ProcessInfo, Region, Result, Usage};
 
 fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported {
@@ -12,6 +14,10 @@ fn unsupported<T>() -> Result<T> {
 
 pub fn list() -> Result<Vec<ProcessInfo>> {
     unsupported()
+}
+
+pub fn cpu_count() -> u32 {
+    1
 }
 
 /// Cannot be created on this system.
@@ -32,6 +38,18 @@ impl Process {
     }
 
     pub fn has_exited(&self) -> bool {
+        match *self {}
+    }
+
+    pub fn wait(&self, _timeout: Duration) -> bool {
+        match *self {}
+    }
+
+    pub fn exit_code(&self) -> Option<u32> {
+        match *self {}
+    }
+
+    pub fn usage(&self) -> Result<Usage> {
         match *self {}
     }
 

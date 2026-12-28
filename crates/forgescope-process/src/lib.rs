@@ -6,6 +6,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[cfg(not(windows))]
 mod unsupported;
@@ -13,9 +14,9 @@ mod unsupported;
 mod windows;
 
 #[cfg(not(windows))]
-pub use unsupported::{Process, list};
+pub use unsupported::{Process, cpu_count, list};
 #[cfg(windows)]
-pub use windows::{Process, list};
+pub use windows::{Process, cpu_count, list};
 
 /// The most bytes that one read may ask for.
 pub const MAX_READ: usize = 16 * 1024 * 1024;
@@ -176,6 +177,20 @@ impl Module {
         let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         name.to_string_lossy().into_owned()
     }
+}
+
+/// What a process uses at one moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    /// Of all threads together, since the process started.
+    pub cpu_time: Duration,
+    /// Bytes in the RAM. This includes libraries that other processes share.
+    pub ram: u64,
+    /// Bytes that only this process can use, in the RAM or swapped out.
+    pub private: u64,
+    pub threads: u32,
+    /// Open files, windows, events and so on.
+    pub handles: u32,
 }
 
 /// Rejects reads that are too large or that wrap around the address space.
