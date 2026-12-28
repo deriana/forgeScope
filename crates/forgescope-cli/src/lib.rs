@@ -4,7 +4,6 @@ mod files;
 mod locate;
 mod monitor;
 mod network;
-mod record;
 mod report;
 
 use std::error::Error;
@@ -17,6 +16,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand, ValueEnum};
 use forgescope_binary::{Binary, Symbols};
 use forgescope_debug::{Access, Event, Watchpoint, watch};
+use forgescope_monitor::{Follow, clean};
 use forgescope_process::{Process, list};
 
 use locate::Locator;
@@ -154,8 +154,7 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             let options = monitor::Options {
                 interval,
                 count,
-                connections,
-                files,
+                follow: Follow { connections, files },
                 export,
             };
             monitor::monitor(&target, &options, cancel, out)
@@ -526,12 +525,4 @@ fn binary(file: &PathBuf, imports: bool, exports: bool, out: &mut dyn Write) -> 
 fn hex(bytes: &[u8]) -> String {
     let bytes: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     bytes.join(" ")
-}
-
-/// Names come from other programs and files. Control characters in them could
-/// change what the terminal shows.
-fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
-        .collect()
 }

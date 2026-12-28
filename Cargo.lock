@@ -178,6 +178,7 @@ dependencies = [
  "ctrlc",
  "forgescope-binary",
  "forgescope-debug",
+ "forgescope-monitor",
  "forgescope-process",
  "serde",
  "serde_json",
@@ -201,6 +202,16 @@ dependencies = [
  "forgescope-debug",
  "forgescope-process",
  "serde_json",
+]
+
+[[package]]
+name = "forgescope-monitor"
+version = "0.1.0"
+dependencies = [
+ "forgescope-process",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

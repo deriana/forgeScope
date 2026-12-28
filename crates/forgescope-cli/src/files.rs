@@ -2,9 +2,10 @@
 
 use std::io::Write;
 
+use forgescope_monitor::FileUse;
 use forgescope_process::{Error, Files, Process};
 
-use crate::{Result, clean, find};
+use crate::{Result, find};
 
 /// Lists the open files of one process, or of all that have the name `target`.
 pub fn files(target: &str, out: &mut dyn Write) -> Result<()> {
@@ -33,8 +34,7 @@ pub fn files(target: &str, out: &mut dyn Write) -> Result<()> {
     } else {
         writeln!(out, "{:>7}  {:<10} FILE", "PID", "ACCESS")?;
         for (pid, file) in &found {
-            let line = describe(&file.path.to_string_lossy(), file.read, file.write);
-            writeln!(out, "{pid:>7}  {line}")?;
+            writeln!(out, "{pid:>7}  {}", FileUse::new(file).describe())?;
         }
     }
     if unknown > 0 {
@@ -49,16 +49,4 @@ pub fn files(target: &str, out: &mut dyn Write) -> Result<()> {
         )?;
     }
     Ok(())
-}
-
-/// What the file was opened for, and its path.
-pub fn describe(path: &str, read: bool, write: bool) -> String {
-    let access = match (read, write) {
-        (true, true) => "read+write",
-        (true, false) => "read",
-        (false, true) => "write",
-        // For example only to see its size.
-        (false, false) => "-",
-    };
-    format!("{access:<10} {}", clean(path))
 }
