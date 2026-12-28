@@ -14,6 +14,15 @@ use crate::{Binary, CodeRange, FoundText, Section, decode};
 /// The most places that are returned. Nobody reads more of them.
 const MOST_USES: usize = 2000;
 
+/// As above, for all imports together. This is not for reading.
+const MOST_IMPORT_USES: usize = 200_000;
+
+/// Pointers to imports with no more bytes in between are searched together.
+const GAP: u64 = 16;
+
+/// Damaged files could have any number of such groups.
+const MOST_GROUPS: usize = 32;
+
 /// Some compilers put a length or other details in front of a text, and let the
 /// code refer to these.
 const BEFORE_TEXT: u64 = 16;
@@ -46,6 +55,34 @@ impl Binary {
     /// Positions that are calculated while the program runs are not found. The
     /// loops of a function that lead back to its own start are left out.
     pub fn uses(&self, data: &[u8], wanted: Range<u64>) -> (Vec<Use>, bool) {
+        self.uses_up_to(data, wanted, MOST_USES)
+    }
+
+    /// The code that uses any imported function, and whether this is all of it.
+    /// It is much faster than a search for each of them.
+    pub fn uses_of_imports(&self, data: &[u8]) -> (Vec<Use>, bool) {
+        let pointers = self.imports.iter().filter_map(|import| import.rva);
+        let mut pointers: Vec<u64> = pointers.collect();
+        pointers.sort_unstable();
+        let mut uses = Vec::new();
+        let mut is_complete = true;
+        let groups = pointers.chunk_by(|a, b| b - a <= GAP);
+        for (index, group) in groups.enumerate() {
+            if index == MOST_GROUPS {
+                is_complete = false;
+                break;
+            }
+            let end = group[group.len() - 1].saturating_add(1);
+            let (found, is_all) = self.uses_up_to(data, group[0]..end, MOST_IMPORT_USES);
+            is_complete &= is_all;
+            uses.extend(found);
+        }
+        let is_import = |used: &Use| pointers.binary_search(&used.used).is_ok();
+        uses.retain(|used| used.kind != UseKind::Stored && is_import(used));
+        (uses, is_complete)
+    }
+
+    fn uses_up_to(&self, data: &[u8], wanted: Range<u64>, most: usize) -> (Vec<Use>, bool) {
         let mut uses = Vec::new();
         if !matches!(self.architecture.as_str(), "x86_64" | "i386") {
             return (uses, true);
@@ -53,12 +90,12 @@ impl Binary {
         for section in &self.sections {
             let bytes = section.bytes(data);
             if section.execute {
-                self.uses_in_code(section, bytes, &wanted, &mut uses);
+                self.uses_in_code(section, bytes, &wanted, most, &mut uses);
             } else {
-                self.uses_in_data(section, bytes, &wanted, &mut uses);
+                self.uses_in_data(section, bytes, &wanted, most, &mut uses);
             }
-            if uses.len() >= MOST_USES {
-                uses.truncate(MOST_USES);
+            if uses.len() >= most {
+                uses.truncate(most);
                 return (uses, false);
             }
         }
@@ -97,6 +134,7 @@ impl Binary {
         section: &Section,
         bytes: &[u8],
         wanted: &Range<u64>,
+        most: usize,
         uses: &mut Vec<Use>,
     ) {
         let len = wanted.end.saturating_sub(wanted.start);
@@ -123,8 +161,8 @@ impl Binary {
                 exact: false,
             });
             done = range.end;
-            self.uses_in_range(section, bytes, range, wanted, uses);
-            if uses.len() >= MOST_USES {
+            self.uses_in_range(section, bytes, range, wanted, most, uses);
+            if uses.len() >= most {
                 return;
             }
         }
@@ -136,6 +174,7 @@ impl Binary {
         bytes: &[u8],
         range: CodeRange,
         wanted: &Range<u64>,
+        most: usize,
         uses: &mut Vec<Use>,
     ) {
         let position = |rva: u64| (rva.saturating_sub(section.rva) as usize).min(bytes.len());
@@ -143,7 +182,7 @@ impl Binary {
         let bitness = if self.is_64 { 64 } else { 32 };
         let mut decoder = Decoder::with_ip(bitness, code, range.start, DecoderOptions::NONE);
         let mut instruction = Instruction::default();
-        while decoder.can_decode() && uses.len() < MOST_USES {
+        while decoder.can_decode() && uses.len() < most {
             let start = decoder.position();
             decoder.decode_out(&mut instruction);
             let Some(used) = self
@@ -214,6 +253,7 @@ impl Binary {
         section: &Section,
         bytes: &[u8],
         wanted: &Range<u64>,
+        most: usize,
         uses: &mut Vec<Use>,
     ) {
         let size = if self.is_64 { 8 } else { 4 };
@@ -228,7 +268,7 @@ impl Binary {
                     used,
                     text: String::new(),
                 });
-                if uses.len() >= MOST_USES {
+                if uses.len() >= most {
                     return;
                 }
             }

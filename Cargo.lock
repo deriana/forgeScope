@@ -1152,6 +1152,7 @@ dependencies = [
  "ctrlc",
  "forgescope-binary",
  "forgescope-debug",
+ "forgescope-inside",
  "forgescope-monitor",
  "forgescope-process",
  "serde",
@@ -1172,11 +1173,22 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "forgescope-binary",
+ "forgescope-inside",
+ "forgescope-monitor",
+ "forgescope-process",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "forgescope-inside"
+version = "0.1.0"
+dependencies = [
+ "forgescope-binary",
  "forgescope-monitor",
  "forgescope-process",
  "serde",
  "serde_json",
- "windows-sys 0.101.0",
 ]
 
 [[package]]

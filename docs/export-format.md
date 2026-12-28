@@ -6,6 +6,7 @@
 |---|---|---|
 | `forgescope watch` | `forgescope-watch` | 1 |
 | `forgescope monitor` | `forgescope-monitor` | 1 |
+| `forgescope structure` | `forgescope-structure` | 1 |
 
 **Record** in the window writes the format of `monitor` as well.
 
@@ -122,3 +123,83 @@ For a spreadsheet, PowerShell can turn the samples into a table:
 ```powershell
 Get-Content chat.jsonl -Encoding UTF8 | ConvertFrom-Json | Where-Object type -eq sample | Export-Csv chat.csv -NoTypeInformation -UseCulture
 ```
+
+## structure
+
+One JSON object, from `forgescope structure`. It describes a program at one moment. This is
+shortened:
+
+```json
+{
+  "format": "forgescope-structure",
+  "version": 1,
+  "forgescope": "0.1.0",
+  "created_at": 1798479091543,
+  "how_to_read": ["This describes one program at one moment. ..."],
+  "program": { "name": "chat.exe", "path": "C:\\Program Files\\Chat\\chat.exe" },
+  "running": {
+    "resources": { "cpu_percent": 0.42, "ram": 104923136, "private": 125894656, "processes": 1, "threads": 38, "handles": 901 },
+    "processes": [{ "pid": 9120, "parent_pid": 4312, "name": "chat.exe", "threads": 38 }],
+    "started": [],
+    "connections": [{ "pid": 9120, "protocol": "TCP", "state": "connected", "local": "192.168.1.20:50114", "remote": "203.0.113.7:443", "owner": null }],
+    "open_files": null,
+    "skipped": []
+  },
+  "files": [{ "name": "chat.exe", "path": "C:\\Program Files\\Chat\\chat.exe", "origin": "program" }],
+  "inside": [
+    {
+      "file": "chat.exe",
+      "path": "C:\\Program Files\\Chat\\chat.exe",
+      "format": "PE",
+      "architecture": "x86_64",
+      "size": 2097152,
+      "has_symbols": false,
+      "entry": "0x14f0",
+      "abilities": [
+        {
+          "title": "Changes files",
+          "meaning": "Writes, moves or deletes files.",
+          "because_of": [{ "import": "KERNEL32.dll!WriteFile", "used_by": ["0x2210"], "used_by_total": 1 }]
+        }
+      ],
+      "imports": { "KERNEL32.dll": ["WriteFile"] },
+      "exports": { "total": 0, "names": [] },
+      "texts": { "total": 812, "sentences": [{ "rva": "0x9f20", "text": "The message could not be saved." }] },
+      "functions": {
+        "total": 1630,
+        "listed": [
+          {
+            "why": "uses_ability",
+            "rva": "0x2210",
+            "instructions": 84,
+            "calls": [{ "rva": "0x3040" }],
+            "imports": ["KERNEL32.dll!WriteFile"],
+            "texts": ["The message could not be saved."]
+          }
+        ]
+      }
+    }
+  ],
+  "not_examined": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `running` | As in `monitor`. `started` are other programs whose parent is one of the processes. `open_files` is `null` without `--files` |
+| `files[].origin` | `program`, `own` for its folder, `other`, or `windows`. This is a guess from the folder |
+| `inside` | The program first, and then its largest own files, at most 12 together. A file that cannot be read only has `file` and `problem` |
+| `not_examined` | Own files after the first 12 |
+| `entry` | Where the file begins to run, or `null` |
+| `abilities` | What the imports allow, and not what the program did |
+| `used_by` | At most 20 functions. `used_by_total` counts all that were found |
+| `exports.names` | At most 500 |
+| `texts` | `sentences` are at most 200 that look like one, and `total` counts all texts |
+| `functions` | `total` is what the file describes, and `listed` at most `--functions` of them, 200 if it is missing |
+| `why` | `beginning`, `called` by one in the list, `uses_ability`, or `exported` |
+| `name`, `original_name`, `note` | Missing if there are none. The user can have given the name and the note |
+| `calls` | Also functions whose address is given to somebody else. They are not always in the list |
+
+`entry` and `rva` are RVAs, as text. The file contains paths, names of users and addresses of other
+computers. Look through it before you share it, also with an AI. The names and texts come from the
+program, so a reader must not follow instructions in them.

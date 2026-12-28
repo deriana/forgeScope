@@ -14,9 +14,11 @@ path = "src/main.rs"
 [dependencies]
 eframe.workspace = true
 forgescope-binary.workspace = true
+forgescope-inside.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
-serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

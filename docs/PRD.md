@@ -6,7 +6,8 @@ Version 0.4, 2026-12-29.
   [MemForge](https://github.com/deriana/memforge) already.
 - 0.2 concentrated on what does not: the code behind a value.
 - 0.3 adds a second question: what a running program is doing. The first one stays.
-- 0.4 connects both in the window: from what a program does to the code that does it.
+- 0.4 connects both in the window: from what a program does to the code that does it. The same is
+  there for an AI, which can only read.
 
 ## Problem
 
@@ -36,7 +37,8 @@ who debug their own programs may find it useful too, which is an assumption.
 - **Honest.** Missing permissions, unsupported systems and uncertain results are reported as
   such, and only what is tested is called supported.
 - **Local.** No account, no telemetry, no network access. That a program uses the network can be
-  shown, but it is never sent anywhere.
+  shown, but it is never sent anywhere. An AI that uses ForgeScope sends what it reads to its
+  company, so the user has to set that up on purpose.
 - **Light.** Following a program must not slow it down noticeably. It is not done by attaching a
   debugger, which only `watch` needs.
 - **Small steps.** Something that works from beginning to end comes before breadth.
@@ -79,6 +81,8 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-030 | Search the texts in a file, and show the code that uses one | Should | Done, for Latin letters |
 | PR-031 | Give own names and notes to functions, saved in a file next to the recordings | Could | Done, for each build |
 | PR-035 | Show a function as a map of who uses it and what it uses, and machine code only if asked for | Should | Done, up to 12 callers and 40 used things |
+| PR-036 | Describe how a program is built in one file that an AI understands without anything else | Should | Done, with the most telling functions |
+| PR-037 | Let an AI look at programs with the Model Context Protocol, only to read | Should | Done, tried with own requests and not with an AI yet |
 | PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
 | PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
 | PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
@@ -112,7 +116,9 @@ second run has confirmed that yet.
 - Recording the contents of files or network traffic, only that they are used and by whom.
 - A complete debugger with breakpoints in code, stepping or changing registers. Watching an
   address is the only thing that ForgeScope attaches for.
-- Kernel drivers, a decompiler, an emulator, plugins or an AI assistant.
+- Kernel drivers, a decompiler, an emulator, plugins or an AI assistant of its own. Others can look
+  through ForgeScope. See [decision 0012](adr/0012-describe-programs-for-an-ai.md).
+- Tools for an AI that attach a debugger, or that show or change memory.
 - Bypassing anti-cheat software, copy protection or other access controls.
 
 ## Behavior that has to stay true
@@ -125,6 +131,7 @@ second run has confirmed that yet.
   [decision 0003](adr/0003-function-names-from-pdb.md).
 - Notes are never written into the program, and a file with notes that cannot be read is kept.
 - What a program could do is always shown with the reason, and never as a verdict.
+- An AI cannot make ForgeScope open a file on another computer, or change anything.
 - Names from files and processes cannot send control characters to the terminal.
 - An export of `watch` contains the watched values and the instructions, and one of `monitor`
   what is on the screen, but no other memory. It never replaces a file.

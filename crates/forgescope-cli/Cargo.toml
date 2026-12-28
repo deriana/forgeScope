@@ -16,6 +16,7 @@ clap.workspace = true
 ctrlc.workspace = true
 forgescope-binary.workspace = true
 forgescope-debug.workspace = true
+forgescope-inside.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
 serde.workspace = true

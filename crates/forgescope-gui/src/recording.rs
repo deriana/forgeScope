@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use forgescope_inside::file_name;
 use forgescope_monitor::{Error, Monitor, Recorder, Result, Step};
 
 /// A file that is being written.
@@ -43,25 +44,5 @@ impl Recording {
     pub fn finish(self, time: Duration, reason: &'static str) -> Result<PathBuf> {
         self.recorder.finish(time, reason)?;
         Ok(self.path)
-    }
-}
-
-/// The name of a program without characters that files cannot have.
-pub fn file_name(program: &str) -> String {
-    let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
-    program
-        .chars()
-        .map(|c| if allowed(c) { c } else { '_' })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_stay_in_the_folder() {
-        assert_eq!(file_name("chrome.exe"), "chrome.exe");
-        assert_eq!(file_name(r"C:\a/b?.exe"), "C__a_b_.exe");
     }
 }

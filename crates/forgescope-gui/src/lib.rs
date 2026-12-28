@@ -1,8 +1,8 @@
 //! A window that follows what a program is doing.
 //!
 //! `app` holds what is known and talks to the thread that follows the program.
-//! `groups` sorts what is open for the map, and `inside` reads the files of the
-//! program. `view` draws everything, with the help of `graph`, `map`, `pages` and `relations`,
+//! `groups` sorts what is open for the map, and `inside` holds what is known about
+//! its files. `view` draws everything, with the help of `graph`, `map`, `pages` and `relations`,
 //! and passes on what the user does.
 
 mod app;
@@ -11,7 +11,6 @@ mod groups;
 mod icon;
 mod inside;
 mod map;
-mod notes;
 mod pages;
 mod recording;
 mod relations;
@@ -20,7 +19,6 @@ mod style;
 mod tests;
 mod view;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,14 +39,6 @@ impl eframe::App for Window {
     }
 }
 
-/// Where recordings are saved.
-fn folder() -> PathBuf {
-    let home = std::env::home_dir().unwrap_or_default();
-    let documents = home.join("Documents");
-    let place = if documents.is_dir() { documents } else { home };
-    place.join("ForgeScope")
-}
-
 /// Shows the window until the user closes it. `program` is followed from the
 /// beginning.
 pub fn run(program: Option<String>) -> eframe::Result {
@@ -65,7 +55,7 @@ pub fn run(program: Option<String>) -> eframe::Result {
             style::apply(&creation.egui_ctx);
             let context = creation.egui_ctx.clone();
             let repaint = Arc::new(move || context.request_repaint());
-            let mut app = app::App::new(repaint, INTERVAL, folder());
+            let mut app = app::App::new(repaint, INTERVAL, forgescope_inside::folder());
             if let Some(program) = program {
                 app.open(&program);
             }

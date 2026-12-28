@@ -2,25 +2,30 @@
 
 mod files;
 mod locate;
+mod mcp;
 mod monitor;
 mod network;
 mod report;
 
 use std::error::Error;
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use forgescope_binary::{Binary, Symbols};
 use forgescope_debug::{Access, Event, Watchpoint, watch};
+use forgescope_inside::structure::{Options, describe};
 use forgescope_monitor::{Follow, clean};
 use forgescope_process::{Process, list};
 
 use locate::Locator;
 use report::Report;
+
+pub use mcp::serve;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -73,6 +78,25 @@ enum Command {
         /// A pid for one process, or a name for all processes that have it
         target: String,
     },
+    /// Describe how a running program is built, for an AI or another program
+    Structure {
+        /// A pid for one process, or a name for all processes that have it
+        target: String,
+        /// Where to save it, as a new JSON file
+        #[arg(long, value_name = "FILE")]
+        export: PathBuf,
+        /// Also list the files that are open
+        #[arg(long)]
+        files: bool,
+        /// How many functions to describe in each file
+        #[arg(long, default_value_t = 200)]
+        functions: usize,
+    },
+    /// Let an AI look at programs, with the Model Context Protocol (MCP)
+    ///
+    /// The AI starts this by itself and talks to it over the standard input and
+    /// output. All of its tools only read.
+    Mcp,
     /// List the programs and libraries that are loaded in a process
     Modules { target: String },
     /// List the memory regions of a process
@@ -138,6 +162,14 @@ enum AccessArg {
     Any,
 }
 
+impl Cli {
+    /// Whether the program can simply end at any time. All others leave something
+    /// behind, so they have to notice `cancel`.
+    pub fn is_server(&self) -> bool {
+        matches!(self.command, Command::Mcp)
+    }
+}
+
 /// Runs a command. Setting `cancel` ends it early, without leaving anything
 /// behind in the other process.
 pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
@@ -161,6 +193,24 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
         }
         Command::Files { target } => files::files(&target, out),
         Command::Connections { target } => network::connections(&target, out),
+        Command::Structure {
+            target,
+            export,
+            files,
+            functions,
+        } => {
+            let options = Options {
+                open_files: files,
+                files: 12,
+                functions,
+                texts: 200,
+            };
+            structure(&target, &export, options, cancel, out)
+        }
+        Command::Mcp => {
+            let input = std::io::stdin().lock();
+            Ok(serve(input, out, forgescope_inside::folder())?)
+        }
         Command::Modules { target } => modules(&open(&target)?, out),
         Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
         Command::Read {
@@ -298,6 +348,40 @@ fn ps(filter: &str, out: &mut dyn Write) -> Result<()> {
             )?;
         }
     }
+    Ok(())
+}
+
+/// Never replaces a file, and leaves none behind if something fails.
+fn structure(
+    target: &str,
+    path: &Path,
+    options: Options,
+    cancel: &AtomicBool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    if path.exists() {
+        return Err(failed(&"this file exists already").into());
+    }
+    writeln!(
+        out,
+        "Reading {}. Large programs need a while.",
+        clean(target)
+    )?;
+    out.flush()?;
+    let found = describe(target, &forgescope_inside::folder(), options, cancel)?;
+    let mut file = BufWriter::new(File::create_new(path).map_err(|error| failed(&error))?);
+    let written = serde_json::to_writer(&mut file, &found).map_err(std::io::Error::from);
+    if let Err(error) = written.and_then(|()| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(failed(&error).into());
+    }
+    writeln!(
+        out,
+        "Saved to {}. It can contain names of users, files and servers.",
+        path.display()
+    )?;
     Ok(())
 }
 

@@ -110,8 +110,28 @@ Function game::hit of game.exe, 12 instructions
   +0x1128     48 83 c1 14                    add rcx, 0x14
 ```
 
-## Commands
+### Let an AI understand a program
 
+```console
+> forgescope structure chat.exe --export chat.json
+```
+
+This saves in one file what the program does right now and how it is built: its processes and
+connections, what its files could do, and the most telling functions with their calls and texts.
+The file explains itself, so an AI can read it without knowing ForgeScope. See the
+[format](docs/export-format.md#structure).
+
+With the Model Context Protocol (MCP), an AI can ask on its own, step by step. For Claude Code:
+
+```sh
+claude mcp add forgescope -- C:\path\to\forgescope.exe mcp
+```
+
+Other clients need the same command with the argument `mcp`. The tools only read. They cannot
+attach a debugger, change anything or show the memory of another process. What they return goes
+to the company behind the AI, and can contain names of users, files and servers.
+
+## Commands
 | Command | What it does |
 |---|---|
 | `forgescope ps [filter]` | List processes |
@@ -124,8 +144,10 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope watch <process> <address>` | Find the code that changes an address |
 | `forgescope code <process> <address>` | Show the machine code around an address |
 | `forgescope binary <file>` | Inspect a PE or ELF file |
+| `forgescope structure <program> --export <file>` | Describe how a program is built, for an AI |
+| `forgescope mcp` | Let an AI look at programs |
 
-A process is a pid or an exact name. For `monitor`, `connections` and `files`, a name
+A process is a pid or an exact name. For `monitor`, `connections`, `files` and `structure`, a name
 stands for all processes that have it. An address is `0x1f0010` or `game.exe+0x18a4`.
 `monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
 lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
@@ -197,7 +219,7 @@ come from.
 ## Documentation
 
 - [Product requirements](docs/PRD.md): what it is for, and what comes next
-- [Export formats](docs/export-format.md): the files of `watch` and `monitor`
+- [Export formats](docs/export-format.md): the files of `watch`, `monitor` and `structure`
 - [Decision records](docs/adr): why it is built this way
 
 ## License

@@ -10,7 +10,10 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 fn main() -> ExitCode {
     let cli = Cli::parse();
     // Ending right away would leave a watchpoint behind in the other process.
-    if let Err(error) = ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed)) {
+    // The server only waits for input, and would not notice it.
+    if !cli.is_server()
+        && let Err(error) = ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))
+    {
         eprintln!("error: cannot handle Ctrl+C: {error}");
         return ExitCode::FAILURE;
     }

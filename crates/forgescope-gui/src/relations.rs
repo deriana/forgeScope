@@ -7,9 +7,9 @@ use eframe::egui::{
 };
 use forgescope_monitor::clean;
 
+use crate::inside::All;
 use crate::inside::{Code, LinkKind, Uses, Wanted};
 use crate::map::{self, GAP, NODE_HEIGHT, Node, TITLE_HEIGHT};
-use crate::notes::All;
 use crate::pages::Action;
 use crate::style;
 
@@ -324,9 +324,9 @@ fn center_box(ui: &Ui, place: Rect, code: &Code, action: &mut Option<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inside::{Link, UseLine};
-    use crate::notes::Note;
+    use crate::inside::Note;
     use forgescope_binary::UseKind;
+    use forgescope_inside::{Link, UseLine};
 
     fn link(kind: LinkKind, rva: u64) -> Link {
         Link {

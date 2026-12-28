@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::recording::file_name;
+use crate::file_name;
 
 const FORMAT: &str = "forgescope-notes";
 const VERSION: u32 = 1;

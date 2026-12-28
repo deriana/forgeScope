@@ -6,12 +6,13 @@ use eframe::egui::{
     pos2, vec2,
 };
 use forgescope_binary::{Ability, Section, Symbol, UseKind};
+use forgescope_inside::imports_of;
 use forgescope_monitor::clean;
 
+use crate::inside::All;
 use crate::inside::{
     Code, Contents, Edit, FoundTexts, Inside, Origin, Page, ProgramFile, Uses, Wanted, name,
 };
-use crate::notes::All;
 use crate::{relations, style};
 
 /// What the user wants to do. It is done after drawing.
@@ -409,12 +410,7 @@ fn reasons(ui: &mut Ui, ability: &Ability, imports: &[Symbol], action: &mut Opti
         ui.horizontal_wrapped(|ui| {
             for function in &ability.functions {
                 let text = RichText::new(clean(function)).monospace().size(12.0);
-                // A function without a name is listed with its library.
-                let import = imports.iter().find(|import| {
-                    import.name == *function
-                        || function.strip_suffix(&import.name)
-                            == Some(&format!("{} ", import.library))
-                });
+                let import = imports_of(imports, function).next();
                 let place = import.and_then(|import| Some((import, import.rva?)));
                 match place {
                     Some((import, rva)) => {

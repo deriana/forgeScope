@@ -459,6 +459,13 @@ pub mod tests {
             .find(|import| import.name == "ReadFile");
         let pointer = read.unwrap().rva.unwrap();
         let (uses, _) = binary.uses(&data, pointer..pointer + 1);
+        // One search for all imports finds the same code.
+        let (all, is_complete) = binary.uses_of_imports(&data);
+        assert!(is_complete);
+        let same = all.into_iter().filter(|used| used.used == pointer);
+        let code = |used: &Use| used.kind != UseKind::Stored;
+        let expected: Vec<Use> = uses.iter().filter(|used| code(used)).cloned().collect();
+        assert_eq!(same.collect::<Vec<_>>(), expected);
         assert!(
             uses.iter().any(|used| used.kind == UseKind::Calls),
             "{uses:?}"

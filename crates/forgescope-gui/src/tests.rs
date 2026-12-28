@@ -136,7 +136,7 @@ fn own_name() -> String {
 #[test]
 fn a_program_is_followed_after_a_click() {
     let mut window = Window::open();
-    window.see("Choose one on the left");
+    window.see("Choose one");
     window.follow_self();
     window.see(" MiB");
     window.see("Nothing so far");
@@ -318,22 +318,25 @@ fn a_text_leads_to_its_code_and_keeps_a_name() {
     window.click("Find a text");
     // `view::draw` shows this text. Each letter starts a search, and the field
     // has to stay active.
-    for letter in "choose one on the".chars() {
+    // In one piece, it would be found in this test as well.
+    let wanted = ["Choose one", "on the left"].join(" ");
+    let typed = wanted[..17].to_lowercase();
+    for letter in typed.chars() {
         window.type_in(&letter.to_string());
         window.see(" texts");
     }
     // Until the last search is done, the lines can still move.
     let started = Instant::now();
-    while !matches!(&window.app.inside.texts, Some(found) if found.part == "choose one on the") {
+    while !matches!(&window.app.inside.texts, Some(found) if found.part == typed) {
         assert!(started.elapsed() < LONGEST);
         window.frame(Vec::new());
     }
     window.frame(Vec::new());
     // Only one function uses it, so there is no list in between.
-    window.click("Choose one on the left");
+    window.click(&wanted);
     window.see("Used in ");
     window.see("view::");
-    window.see("Choose one on the left");
+    window.see(&wanted);
 
     window.click("Name it");
     window.click("Own name");

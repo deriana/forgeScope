@@ -652,6 +652,27 @@ fn monitoring_can_be_cancelled() {
 }
 
 #[test]
+fn the_structure_of_a_program_is_saved() {
+    let fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    let path = std::env::temp_dir().join(format!("forgescope-structure-{pid}.json"));
+    let args = ["structure", &pid, "--export", path.to_str().unwrap()];
+    let args = [&args[..], &["--functions", "20"]].concat();
+    let output = execute(&args, None).unwrap();
+    assert!(output.contains("names of users"), "{output}");
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["format"], "forgescope-structure");
+    assert_eq!(saved["program"]["name"], NAME);
+    assert_eq!(saved["running"]["open_files"], Value::Null);
+    let listed = &saved["inside"][0]["functions"]["listed"];
+    assert_eq!(listed.as_array().unwrap().len(), 20);
+
+    // It never replaces a file.
+    let error = execute(&args, None).unwrap_err();
+    assert!(error.contains("exists already"), "{error}");
+    fs::remove_file(path).unwrap();
+}
+#[test]
 fn mistakes_are_explained() {
     let fixture = Fixture::start();
     let pid = fixture.pid().to_string();
