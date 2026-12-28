@@ -130,6 +130,22 @@ fn damaged_files_do_not_panic() {
 }
 
 #[test]
+fn wrong_numbers_in_other_symbols_do_no_harm() {
+    let program = copy("symbols-numbers");
+    let binary = parse(&program);
+    let mut pdb = fs::read(Path::new(PROGRAM).with_file_name(PDB)).unwrap();
+    // The kind of a list of inlined functions, which begins with its length.
+    let lists = (0..pdb.len() - 6).step_by(2);
+    let lists: Vec<usize> = lists.filter(|at| pdb[*at..][..2] == [0x68, 0x11]).collect();
+    assert!(!lists.is_empty());
+    for at in lists {
+        pdb[at + 2..at + 6].fill(0xff);
+    }
+    fs::write(program.with_file_name(PDB), pdb).unwrap();
+    use_symbols(&program, &binary);
+}
+
+#[test]
 fn incomplete_files_do_not_panic() {
     let program = copy("symbols-incomplete");
     let binary = parse(&program);

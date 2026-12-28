@@ -17,6 +17,12 @@ use pdb2::{
 
 use crate::Binary;
 
+/// The kinds of symbols that describe a function, from `cvinfo.h`: `S_LPROC32`,
+/// `S_GPROC32` and their variants.
+const FUNCTIONS: [u16; 8] = [
+    0x100a, 0x100b, 0x110f, 0x1110, 0x1146, 0x1147, 0x1155, 0x1156,
+];
+
 /// Why there are no function names.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -167,8 +173,10 @@ impl Symbols {
         let mut functions = Vec::new();
         let mut symbols = information.symbols()?;
         while let Some(symbol) = symbols.next()? {
-            // There are kinds of symbols that the library does not know.
-            if let Ok(SymbolData::Procedure(procedure)) = symbol.parse()
+            // The library does not check the lengths in some other kinds, and a
+            // damaged file could make it ask for any amount of memory.
+            if FUNCTIONS.contains(&symbol.raw_kind())
+                && let Ok(SymbolData::Procedure(procedure)) = symbol.parse()
                 && let Some(start) = procedure.offset.to_rva(&self.addresses)
             {
                 functions.push(NamedFunction {
