@@ -44,6 +44,17 @@ also counts what was swapped out.
 `forgescope monitor chat.exe --connections` reports the ones that open or close meanwhile.
 The addresses in this example are made up.
 
+### Which files does it use?
+
+```console
+> forgescope files chat.exe
+    PID  ACCESS     FILE
+   9120  read       C:\Program Files\Chat\resources.pak
+   9120  read+write C:\Users\me\AppData\Local\Chat\history.db
+```
+
+`forgescope monitor chat.exe --files` reports the ones that are opened or closed meanwhile.
+
 ### Who changes this value?
 
 A game stores the health of the player at `0x1a6940a5430`. Who changes it?
@@ -85,6 +96,7 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope ps [filter]` | List processes |
 | `forgescope monitor <program>` | Follow CPU, memory, threads and libraries |
 | `forgescope connections <program>` | List network connections |
+| `forgescope files <program>` | List open files |
 | `forgescope modules <process>` | List loaded programs and libraries |
 | `forgescope regions <process> [--at <address>]` | List memory regions |
 | `forgescope read <process> <address> [length]` | Show bytes in memory |
@@ -92,8 +104,8 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope code <process> <address>` | Show the machine code around an address |
 | `forgescope binary <file>` | Inspect a PE or ELF file |
 
-A process is a pid or an exact name. For `monitor` and `connections`, a name stands for all
-processes that have it. An address is `0x1f0010` or `game.exe+0x18a4`.
+A process is a pid or an exact name. For `monitor`, `connections` and `files`, a name
+stands for all processes that have it. An address is `0x1f0010` or `game.exe+0x18a4`.
 `monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
 lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
 `watch --export findings.json` saves the result for other programs, in a
@@ -117,15 +129,17 @@ cargo test --workspace
 |---|---|---|
 | Inspect PE and ELF files | Tested | Expected to work, not tested yet |
 | Processes, regions, memory | Tested | Not yet |
-| Monitor a program and its connections | Tested | Not yet |
+| Monitor a program, its connections and files | Tested | Not yet |
 | Watch an address | Tested, for 64-bit programs | Not yet |
 
 Tested means that the tests pass on Windows 11 build 26300.
 
 ## Good to know
 
-- **Monitoring is harmless** to the program and can be ended at any time. What starts and ends
+- **Monitoring can be ended at any time** without harm to the program. What starts and ends
   between two lines is missed.
+- **Files that are only open for a moment are mostly missed,** such as settings that are read
+  once. Seeing all of them would need administrator rights.
 - **A program can use processes with other names,** for example for a built-in browser.
   `monitor` does not add them. `forgescope ps` shows the parent of each process.
 - **Connections are shown by address,** not by name, as looking up a name would use the network.

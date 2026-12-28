@@ -1,5 +1,6 @@
 //! Command line interface of ForgeScope.
 
+mod files;
 mod locate;
 mod monitor;
 mod network;
@@ -54,9 +55,17 @@ enum Command {
         /// Also report network connections that are opened or closed
         #[arg(long)]
         connections: bool,
+        /// Also report files that are opened or closed
+        #[arg(long)]
+        files: bool,
     },
     /// List the network connections of a program
     Connections {
+        /// A pid for one process, or a name for all processes that have it
+        target: String,
+    },
+    /// List the files that a program has open
+    Files {
         /// A pid for one process, or a name for all processes that have it
         target: String,
     },
@@ -135,7 +144,12 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             interval,
             count,
             connections,
-        } => monitor::monitor(&target, interval, count, connections, cancel, out),
+            files,
+        } => {
+            let follow = monitor::Follow { connections, files };
+            monitor::monitor(&target, interval, count, follow, cancel, out)
+        }
+        Command::Files { target } => files::files(&target, out),
         Command::Connections { target } => network::connections(&target, out),
         Command::Modules { target } => modules(&open(&target)?, out),
         Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
@@ -204,6 +218,25 @@ fn open(target: &str) -> Result<Process> {
         [pid] => Ok(Process::open(pid)?),
         _ => Err(format!("several processes are named {target}, choose a pid: {pids:?}").into()),
     }
+}
+
+/// The name and the pids of a program. A pid stands for one process, and a name
+/// for all that have it.
+fn find(target: &str) -> Result<(String, Vec<u32>)> {
+    let mut listed = list()?;
+    if let Ok(pid) = target.parse() {
+        listed.retain(|process| process.pid == pid);
+        if listed.is_empty() {
+            return Err(forgescope_process::Error::ProcessNotFound(pid).into());
+        }
+    } else {
+        listed.retain(|process| process.name.eq_ignore_ascii_case(target));
+        if listed.is_empty() {
+            return Err(format!("there is no process named {target}").into());
+        }
+    }
+    let pids = listed.iter().map(|process| process.pid).collect();
+    Ok((clean(&listed[0].name), pids))
 }
 
 /// `None` if the process is not in the list anymore.

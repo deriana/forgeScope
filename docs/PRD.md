@@ -61,18 +61,19 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Done |
 | PR-018 | Follow a program that consists of several processes, such as a browser | Should | Done, for processes with the same name |
 | PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
-| PR-020 | Report the files that a process opens | Should | Planned, stage 2 |
+| PR-020 | Report the files that a process opens | Should | Done, for files that stay open for a while |
 | PR-021 | Report the network connections of a process | Should | Done, without the other side of UDP |
 | PR-022 | Show all of this in a window | Could | Planned, stage 3 |
+| PR-023 | Report every file, however short it is open, with administrator rights | Could | Planned |
 
 ## Stages
 
 1. **Follow the resources.** `forgescope monitor`, by asking Windows at a fixed interval. See
    [decision 0004](adr/0004-monitor-by-asking.md).
 2. **Follow files and network.** Connections come from tables that every user can read. See
-   [decision 0005](adr/0005-connections-from-the-tables-of-windows.md). For files, Event Tracing
-   for Windows (ETW) reports each event, but usually requires administrator rights. This needs
-   an experiment and a decision record first.
+   [decision 0005](adr/0005-connections-from-the-tables-of-windows.md). Open files
+   come from the handles of the program. See
+   [decision 0006](adr/0006-open-files-from-handles.md).
 3. **A window**, once the first two are stable. It uses the same crates as the command line.
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
@@ -104,6 +105,6 @@ run yet.
 ## Open questions
 
 - Linux has no exception table with this exact layout. Can `.eh_frame` replace it?
-- Which events of ETW are available without administrator rights? If none are, how is that
-  explained to the user without raising privileges silently?
+- Event Tracing for Windows (ETW) only reports files to administrators. How is that explained to
+  the user without raising privileges silently?
 - Does the window use Tauri, as the first draft suggested, or something smaller?

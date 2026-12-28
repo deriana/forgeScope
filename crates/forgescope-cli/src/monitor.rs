@@ -4,14 +4,17 @@
 //! Whatever starts and ends between two samples goes unnoticed.
 
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use forgescope_process::{Error, Module, Process, Socket, cpu_count, list, sockets};
+use forgescope_process::{
+    Error, Files, Module, OpenFile, Process, Socket, cpu_count, list, sockets,
+};
 
-use crate::{Result, clean, name_of, network};
+use crate::{Result, clean, files, name_of, network};
 
 /// How long it takes at most to notice that the user cancelled.
 const POLL: Duration = Duration::from_millis(100);
@@ -23,6 +26,8 @@ struct Member {
     cpu_time: Duration,
     /// `None` until they could be listed for the first time.
     modules: Option<Vec<Module>>,
+    /// `None` until they were needed, and then `Some(None)` if not allowed.
+    files: Option<Option<Files>>,
 }
 
 impl Member {
@@ -31,6 +36,7 @@ impl Member {
             process,
             cpu_time: Duration::ZERO,
             modules: None,
+            files: None,
         }
     }
 
@@ -85,8 +91,49 @@ struct Counts {
     exited: u32,
     loaded: usize,
     unloaded: usize,
+}
+
+/// What to report apart from the resources and the modules.
+#[derive(Clone, Copy, Debug)]
+pub struct Follow {
+    pub connections: bool,
+    pub files: bool,
+}
+
+/// Compares what is open with the last sample.
+struct Changes<T> {
+    /// `None` until the first sample. What was already there is not news.
+    before: Option<HashSet<T>>,
     opened: usize,
     closed: usize,
+}
+
+impl<T: Clone + Eq + Hash + Ord> Changes<T> {
+    fn new() -> Self {
+        Self {
+            before: None,
+            opened: 0,
+            closed: 0,
+        }
+    }
+
+    fn update(&mut self, now: Vec<T>, events: &mut Vec<String>, describe: impl Fn(&T) -> String) {
+        let now: HashSet<T> = now.into_iter().collect();
+        if let Some(before) = &self.before {
+            let mut report = |label: &str, a: &HashSet<T>, b: &HashSet<T>| {
+                let mut only: Vec<&T> = a.difference(b).collect();
+                only.sort();
+                events.extend(
+                    only.iter()
+                        .map(|item| format!("{label} {}", describe(item))),
+                );
+                only.len()
+            };
+            self.opened += report("opened  ", &now, before);
+            self.closed += report("closed  ", before, &now);
+        }
+        self.before = Some(now);
+    }
 }
 
 struct Group {
@@ -96,10 +143,10 @@ struct Group {
     members: Vec<Member>,
     /// Processes that cannot be opened. They are only mentioned once.
     skipped: HashSet<u32>,
-    /// Whether to look at the network.
-    connections: bool,
-    /// `None` until they were listed for the first time.
-    sockets: Option<HashSet<Socket>>,
+    /// `None` if they are not followed.
+    connections: Option<Changes<Socket>>,
+    /// By pid. `None` if they are not followed.
+    files: Option<Changes<(u32, OpenFile)>>,
     counts: Counts,
     /// Of the last process that ended.
     exit_code: Option<u32>,
@@ -107,14 +154,14 @@ struct Group {
 
 impl Group {
     /// A pid stands for one process, and a name for all that have it.
-    fn new(target: &str, connections: bool) -> Result<Self> {
+    fn new(target: &str, follow: Follow) -> Result<Self> {
         let mut group = Self {
             name: clean(target),
             by_name: true,
             members: Vec::new(),
             skipped: HashSet::new(),
-            connections,
-            sockets: None,
+            connections: follow.connections.then(Changes::new),
+            files: follow.files.then(Changes::new),
             counts: Counts::default(),
             exit_code: None,
         };
@@ -217,42 +264,63 @@ impl Group {
         if let Some(error) = failure {
             return Err(error.into());
         }
-        if self.connections {
-            self.follow_connections(events)?;
-        }
+        self.follow_connections(events)?;
+        self.follow_files(events)?;
         Ok(totals)
     }
 
     fn follow_connections(&mut self, events: &mut Vec<String>) -> Result<()> {
-        let mut now = HashSet::new();
-        for socket in sockets()? {
+        let plural = self.is_plural();
+        let Some(changes) = &mut self.connections else {
+            return Ok(());
+        };
+        let mut now = sockets()?;
+        now.retain(|socket| {
             let is_ours = self.members.iter().any(|m| m.process.pid() == socket.pid);
-            if is_ours && network::describe(&socket).is_some() {
-                now.insert(socket);
-            }
-        }
-        // Those that were already there are not news.
-        if let Some(before) = self.sockets.replace(now.clone()) {
-            let plural = self.is_plural();
-            let mut report = |label: &str, changed: Vec<Socket>| {
-                for socket in &changed {
-                    let what = network::describe(socket).unwrap_or_default();
-                    let owner = owner(socket.pid, plural);
-                    events.push(format!("{label} {what}{owner}"));
-                }
-                changed.len()
-            };
-            let sorted = |a: &HashSet<Socket>, b: &HashSet<Socket>| {
-                let mut only: Vec<Socket> = a.difference(b).copied().collect();
-                only.sort();
-                only
-            };
-            self.counts.opened += report("opened  ", sorted(&now, &before));
-            self.counts.closed += report("closed  ", sorted(&before, &now));
-        }
+            is_ours && network::describe(socket).is_some()
+        });
+        changes.update(now, events, |socket| {
+            let what = network::describe(socket).unwrap_or_default();
+            format!("{what}{}", owner(socket.pid, plural))
+        });
         Ok(())
     }
 
+    fn follow_files(&mut self, events: &mut Vec<String>) -> Result<()> {
+        let plural = self.is_plural();
+        let Some(changes) = &mut self.files else {
+            return Ok(());
+        };
+        let mut now = Vec::new();
+        for member in &mut self.members {
+            let pid = member.process.pid();
+            let files = match &mut member.files {
+                Some(Some(files)) => files,
+                // It was already mentioned that this is not possible.
+                Some(None) => continue,
+                None => match Files::new(&member.process) {
+                    Ok(files) => member.files.insert(Some(files)).as_mut().unwrap(),
+                    Err(error) => {
+                        if !member.process.has_exited() {
+                            events.push(format!("skipped  {error}"));
+                        }
+                        member.files = Some(None);
+                        continue;
+                    }
+                },
+            };
+            match files.list() {
+                Ok(list) => now.extend(list.files.into_iter().map(|file| (pid, file))),
+                // The next sample reports the end.
+                Err(_) if member.process.has_exited() => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        changes.update(now, events, |(pid, file)| {
+            format!("{}{}", files::describe(file), owner(*pid, plural))
+        });
+        Ok(())
+    }
     /// Returns `false` if the user cancelled. The end of all processes ends the
     /// wait early.
     fn wait_until(&self, end: Instant, cancel: &AtomicBool) -> bool {
@@ -274,12 +342,12 @@ pub fn monitor(
     target: &str,
     interval: Duration,
     count: Option<u32>,
-    connections: bool,
+    follow: Follow,
     cancel: &AtomicBool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let cpus = cpu_count();
-    let mut group = Group::new(target, connections)?;
+    let mut group = Group::new(target, follow)?;
     let mut events = Vec::new();
     let start = Instant::now();
     let first = group.update(&mut events)?;
@@ -356,12 +424,12 @@ pub fn monitor(
             counts.unloaded
         )?;
     }
-    if connections && lines > 1 {
-        writeln!(
-            out,
-            "{} network connections opened and {} closed.",
-            counts.opened, counts.closed
-        )?;
+    let connections = group.connections.as_ref().map(|c| (c.opened, c.closed));
+    let files = group.files.as_ref().map(|f| (f.opened, f.closed));
+    for (what, changes) in [("network connections", connections), ("files", files)] {
+        if let (Some((opened, closed)), true) = (changes, lines > 1) {
+            writeln!(out, "{opened} {what} opened and {closed} closed.")?;
+        }
     }
     if group.is_plural() {
         writeln!(

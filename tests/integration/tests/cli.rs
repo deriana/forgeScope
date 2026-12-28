@@ -481,6 +481,39 @@ fn monitoring_reports_connections_only_if_asked() {
 }
 
 #[test]
+fn files_are_listed_and_followed() {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("followed file.txt");
+    fs::write(&path, "text").unwrap();
+    let line = format!("read+write {}", path.display());
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid().to_string();
+    let listed = |pid: &str| execute(&["files", pid], None).unwrap();
+    assert!(!listed(&pid).contains(&line));
+
+    let output = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let pause = || std::thread::sleep(std::time::Duration::from_millis(400));
+            pause();
+            fixture.send(&format!("open {}", path.display()));
+            fixture.answer();
+            assert!(listed(&pid).contains(&format!("{pid:>7}  {line}\n")));
+            pause();
+            fixture.send("close");
+            fixture.answer();
+        });
+        let args = ["monitor", &pid, "--files", "--interval", "0.1"];
+        execute(&[&args[..], &["--count", "16"]].concat(), None).unwrap()
+    });
+    assert_eq!(fields(&output, "opened  "), [&line], "{output}");
+    assert_eq!(fields(&output, "closed  "), [&line], "{output}");
+    assert!(
+        output.contains("\n1 files opened and 1 closed.\n"),
+        "{output}"
+    );
+    assert!(!listed(&pid).contains(&line));
+}
+
+#[test]
 fn monitoring_ends_with_the_process() {
     let mut fixture = Fixture::start();
     let pid = fixture.pid().to_string();
@@ -522,6 +555,8 @@ fn mistakes_are_explained() {
     assert!(error(&["watch", &pid, "0x1001"]).contains("multiple of 4"));
     assert!(error(&["watch", &pid, "0x1000", "--count", "0"]).contains("--count"));
     assert!(error(&["monitor", "no such program"]).contains("no process named"));
+    assert!(error(&["files", "no such program"]).contains("no process named"));
+    assert!(error(&["files", "4"]).contains("permission denied"));
     assert!(error(&["connections", "no such program"]).contains("no process named"));
     assert!(error(&["connections", "4294967295"]).contains("no process with pid"));
     assert!(error(&["monitor", "4"]).contains("permission denied"));

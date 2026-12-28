@@ -17,7 +17,8 @@ Status: accepted, 2026-12-28
 
 ## Decision
 
-The tables, with `GetExtendedTcpTable` and `GetExtendedUdpTable`. ETW stays open for files.
+The tables, with `GetExtendedTcpTable` and `GetExtendedUdpTable`. Files have a decision
+of their own, [0006](0006-open-files-from-handles.md).
 
 - `monitor` only looks at the network if asked. Otherwise the connections of a browser could
   bury the other events.

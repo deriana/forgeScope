@@ -6,27 +6,15 @@
 use std::io::Write;
 use std::net::SocketAddr;
 
-use forgescope_process::{Error, Socket, SocketKind, list, sockets};
+use forgescope_process::{Socket, SocketKind, sockets};
 
-use crate::{Result, clean};
+use crate::{Result, find};
 
 /// Lists the sockets of one process, or of all that have the name `target`.
 pub fn connections(target: &str, out: &mut dyn Write) -> Result<()> {
-    let mut listed = list()?;
-    if let Ok(pid) = target.parse() {
-        listed.retain(|process| process.pid == pid);
-        if listed.is_empty() {
-            return Err(Error::ProcessNotFound(pid).into());
-        }
-    } else {
-        listed.retain(|process| process.name.eq_ignore_ascii_case(target));
-        if listed.is_empty() {
-            return Err(format!("there is no process named {target}").into());
-        }
-    }
-    let name = clean(&listed[0].name);
+    let (name, pids) = find(target)?;
     let mut found = sockets()?;
-    found.retain(|socket| listed.iter().any(|process| process.pid == socket.pid));
+    found.retain(|socket| pids.contains(&socket.pid));
     if found.is_empty() {
         writeln!(out, "{name} has no network connections right now.")?;
         return Ok(());
