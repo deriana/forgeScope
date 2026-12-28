@@ -1,0 +1,113 @@
+# ForgeScope
+
+**Find the code behind a value.**
+
+You know where a value is in a running program. ForgeScope tells you which instruction
+changes it, which functions led there, and where that instruction is in the file on disk.
+It only reads: it never writes to the memory of another process.
+
+> [!NOTE]
+> **Early development.** There is no release yet, and only Windows on x86_64 can inspect
+> processes. See [what works where](#platforms).
+
+## See it work
+
+A game stores the health of the player at `0x1a6940a5430`. Who changes it?
+
+```console
+> forgescope watch game.exe 0x1a6940a5430 --count 2
+Watching 4 bytes at 0x1a6940a5430 in process 20516. The value is 1337.
+Use the program now. Ctrl+C stops watching.
+
+#1  1337 -> 1330
+    code     add dword ptr [rcx+0x10], -7
+    at       game.exe+0x1124
+    in file  offset 0x524: 83 41 10 f9
+    address  rcx+0x10
+    callers  game.exe+0x1440
+             game.exe+0x1006
+    thread   5872
+
+#2  1330 -> 1323  by the same code as #1
+
+Stopped watching after 2 accesses from 1 places.
+```
+
+`game.exe+0x1124` stays the same each time the program runs, so it also works tomorrow:
+
+```console
+> forgescope code game.exe game.exe+0x1124 --context 1
+Function of game.exe, 12 instructions
+
+  +0x1120     48 83 ec 38                    sub rsp, 0x38
+> +0x1124     83 41 10 f9                    add dword ptr [rcx+0x10], -7
+  +0x1128     48 83 c1 14                    add rcx, 0x14
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `forgescope ps [filter]` | List processes |
+| `forgescope modules <process>` | List loaded programs and libraries |
+| `forgescope regions <process> [--at <address>]` | List memory regions |
+| `forgescope read <process> <address> [length]` | Show bytes in memory |
+| `forgescope watch <process> <address>` | Find the code that changes an address |
+| `forgescope code <process> <address>` | Show the machine code around an address |
+| `forgescope binary <file>` | Inspect a PE or ELF file |
+
+A process is a pid or an exact name. An address is `0x1f0010` or `game.exe+0x18a4`.
+`watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
+
+ForgeScope does not search for values. To find the address in the first place, use
+[MemForge](https://github.com/deriana/memforge) or a similar tool.
+
+## Build
+
+You need [Rust](https://rustup.rs) 1.88 or newer.
+
+```sh
+cargo build --release     # target/release/forgescope
+cargo test --workspace
+```
+
+## Platforms
+
+| | Windows x86_64 | Other systems |
+|---|---|---|
+| Inspect PE and ELF files | Tested | Expected to work, not tested yet |
+| Processes, regions, memory | Tested | Not yet |
+| Watch an address | Tested, for 64-bit programs | Not yet |
+
+Tested means that the tests pass on Windows 11 build 26300.
+
+## Good to know
+
+- **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
+  notice it, and some refuse to run then.
+- **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If
+  ForgeScope is ended by force, the program most likely crashes at the next access.
+- **Callers can be missing.** The list ends where code belongs to no file, as with code that
+  is generated at run time. If a function is about to return, its callers can be wrong.
+- **Functions have no names yet**, only positions.
+
+## Boundaries
+
+Use ForgeScope only on programs that you own or have permission to examine. It does not
+change other programs, raise its own privileges or hide itself, and it does not work around
+anti-cheat software, copy protection or other access controls.
+
+## Related projects
+
+The process and memory layer follows the design of
+[MemForge](https://github.com/deriana/memforge), my scanner and editor for process memory.
+MemForge finds and changes values. ForgeScope explains where the changes come from.
+
+## Documentation
+
+- [Product requirements](docs/PRD.md): what it is for, and what comes next
+- [Decision records](docs/adr): why it is built this way
+
+## License
+
+[MIT](LICENSE)
