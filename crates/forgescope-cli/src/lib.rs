@@ -1,6 +1,7 @@
 //! Command line interface of ForgeScope.
 
 mod locate;
+mod report;
 
 use std::error::Error;
 use std::io::Write;
@@ -10,10 +11,11 @@ use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use forgescope_binary::Binary;
-use forgescope_debug::{Access, End, Event, Hit, Watchpoint, watch};
+use forgescope_debug::{Access, Event, Watchpoint, watch};
 use forgescope_process::{Process, list};
 
-use locate::{Locator, Place};
+use locate::Locator;
+use report::Report;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
@@ -68,6 +70,9 @@ enum Command {
         /// How many callers to show for each place
         #[arg(long, default_value_t = 4)]
         callers: usize,
+        /// Save the findings in a new JSON file
+        #[arg(long, value_name = "FILE")]
+        export: Option<PathBuf>,
     },
     /// Show the machine code around an address of a process
     Code {
@@ -120,6 +125,7 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             access,
             count,
             callers,
+            export,
         } => {
             let process = open(&target)?;
             let access = match access {
@@ -127,7 +133,14 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
                 AccessArg::Any => Access::ReadOrWrite,
             };
             let watchpoint = Watchpoint::new(parse_address(&process, &address)?, size, access)?;
-            watch_address(&process, watchpoint, count, callers, cancel, out)
+            let mut find = || watch_address(&process, watchpoint, count, callers, cancel, out);
+            if let Some(path) = export {
+                report::export(&path, find)?;
+                writeln!(out, "Saved to {}", path.display())?;
+            } else {
+                find()?;
+            }
+            Ok(())
         }
         Command::Code {
             target,
@@ -281,13 +294,6 @@ fn read(process: &Process, address: u64, len: usize, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-/// Code that accessed the watched bytes, and who called it.
-#[derive(PartialEq, Eq)]
-struct Site {
-    rip: u64,
-    callers: Vec<Place>,
-}
-
 fn watch_address(
     process: &Process,
     watchpoint: Watchpoint,
@@ -295,55 +301,41 @@ fn watch_address(
     callers: usize,
     cancel: &AtomicBool,
     out: &mut dyn Write,
-) -> Result<()> {
+) -> Result<Report> {
     let address = watchpoint.address();
     let value = || value_at(process, address, watchpoint.size());
-    let mut previous = value().ok_or_else(|| format!("0x{address:x} cannot be read"))?;
+    let first = value().ok_or_else(|| format!("0x{address:x} cannot be read"))?;
+    let mut previous = Some(first);
+    let name = list()?
+        .into_iter()
+        .find(|listed| listed.pid == process.pid())
+        .map(|listed| clean(&listed.name));
+    let mut report = Report::new(process.pid(), name, watchpoint);
     let mut locator = Locator::new(process);
-    let mut sites: Vec<(Site, u32)> = Vec::new();
-    let mut hits = 0;
     let mut failure = None;
 
     let end = watch(process, watchpoint, cancel, |event| {
         let handle = || -> Result<()> {
-            let hit = match event {
+            match event {
                 Event::Armed => {
                     writeln!(
                         out,
-                        "Watching {} bytes at 0x{address:x} in process {}. The value is {previous}.",
+                        "Watching {} bytes at 0x{address:x} in process {}. The value is {first}.",
                         watchpoint.size(),
                         process.pid()
                     )?;
                     writeln!(out, "Use the program now. Ctrl+C stops watching.")?;
-                    return Ok(out.flush()?);
                 }
-                Event::Hit(hit) => hit,
-            };
-            hits += 1;
-            let current = value().unwrap_or_else(|| "?".into());
-            let change = if current == previous {
-                current.clone()
-            } else {
-                format!("{previous} -> {current}")
-            };
-            previous = current;
-
-            let site = Site {
-                rip: hit.rip,
-                callers: locator.callers(&hit, callers),
-            };
-            write!(out, "\n#{hits}  {change}")?;
-            if let Some((_, first)) = sites.iter().find(|(known, _)| *known == site) {
-                writeln!(out, "  by the same code as #{first}")?;
-            } else {
-                writeln!(out)?;
-                describe(&mut locator, &hit, &site, address, out)?;
-                sites.push((site, hits));
+                Event::Hit(hit) => {
+                    let current = value();
+                    report.add(&mut locator, &hit, callers, [previous, current], out)?;
+                    previous = current;
+                }
             }
             Ok(out.flush()?)
         };
         match handle() {
-            Ok(()) if hits < count => ControlFlow::Continue(()),
+            Ok(()) if report.count() < count as usize => ControlFlow::Continue(()),
             Ok(()) => ControlFlow::Break(()),
             Err(error) => {
                 failure = Some(error);
@@ -354,77 +346,18 @@ fn watch_address(
     if let Some(error) = failure {
         return Err(error);
     }
-    let reason = match end {
-        End::Stopped => "Stopped watching",
-        End::Cancelled => "Cancelled",
-        End::Exited => "The process has exited",
-    };
-    writeln!(
-        out,
-        "\n{reason} after {hits} accesses from {} places.",
-        sites.len()
-    )?;
-    Ok(())
-}
-
-fn describe(
-    locator: &mut Locator<'_>,
-    hit: &Hit,
-    site: &Site,
-    address: u64,
-    out: &mut dyn Write,
-) -> Result<()> {
-    match locator.culprit(hit, address) {
-        Some(instruction) => {
-            let at = instruction.address;
-            let place = locator
-                .place(at)
-                .map_or_else(|| format!("0x{at:x}"), |place| place.to_string());
-            writeln!(out, "    code     {}", instruction.text)?;
-            writeln!(out, "    at       {place}")?;
-            match locator.file_offset(&instruction) {
-                Some(offset) => writeln!(
-                    out,
-                    "    in file  offset 0x{offset:x}: {}",
-                    hex(&instruction.bytes)
-                )?,
-                None => writeln!(out, "    in file  not found, the memory is different")?,
-            }
-        }
-        // Generated code, for example, belongs to no file.
-        None => writeln!(
-            out,
-            "    code     unknown, right before {}",
-            locator
-                .place(hit.rip)
-                .map_or_else(|| format!("0x{:x}", hit.rip), |place| place.to_string())
-        )?,
-    }
-    let bases: Vec<String> = hit
-        .registers
-        .iter()
-        .filter(|(name, value)| *name != "rsp" && *value <= address && address - value < 0x1000)
-        .map(|(name, value)| format!("{name}+0x{:x}", address - value))
-        .collect();
-    if !bases.is_empty() {
-        writeln!(out, "    address  {}", bases.join(", "))?;
-    }
-    for (index, caller) in site.callers.iter().enumerate() {
-        let label = if index == 0 { "callers" } else { "" };
-        writeln!(out, "    {label:<8} {caller}")?;
-    }
-    writeln!(out, "    thread   {}", hit.thread_id)?;
-    Ok(())
+    report.finish(end, out)?;
+    Ok(report)
 }
 
 /// The value as a signed number.
-fn value_at(process: &Process, address: u64, size: u8) -> Option<String> {
+fn value_at(process: &Process, address: u64, size: u8) -> Option<i64> {
     let bytes = process.read(address, size.into()).ok()?;
     Some(match bytes[..] {
-        [a] => i8::from_le_bytes([a]).to_string(),
-        [a, b] => i16::from_le_bytes([a, b]).to_string(),
-        [a, b, c, d] => i32::from_le_bytes([a, b, c, d]).to_string(),
-        _ => i64::from_le_bytes(bytes.try_into().ok()?).to_string(),
+        [a] => i8::from_le_bytes([a]).into(),
+        [a, b] => i16::from_le_bytes([a, b]).into(),
+        [a, b, c, d] => i32::from_le_bytes([a, b, c, d]).into(),
+        _ => i64::from_le_bytes(bytes.try_into().ok()?),
     })
 }
 

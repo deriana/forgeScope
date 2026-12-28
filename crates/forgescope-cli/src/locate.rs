@@ -7,21 +7,25 @@ use std::path::PathBuf;
 use forgescope_binary::{Binary, Frame, Instruction, decode, ending_at};
 use forgescope_debug::Hit;
 use forgescope_process::{Module, Process};
+use serde::Serialize;
+
+use crate::report::Hex;
 
 /// A `rep` instruction can be a little further than the watched bytes when the
 /// CPU stops it, because it works in blocks.
 const REP_BLOCK: u64 = 64;
 
 /// A position that stays the same each time the program runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Place {
+    /// Without control characters.
     pub module: String,
-    pub rva: u64,
+    pub rva: Hex,
 }
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}+0x{:x}", crate::clean(&self.module), self.rva)
+        write!(f, "{}+{}", self.module, self.rva)
     }
 }
 
@@ -61,8 +65,8 @@ impl<'a> Locator<'a> {
     pub fn place(&self, address: u64) -> Option<Place> {
         let module = self.process.module_at(address)?;
         Some(Place {
-            module: module.name(),
-            rva: address - module.base,
+            module: crate::clean(&module.name()),
+            rva: Hex(address - module.base),
         })
     }
 

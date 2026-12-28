@@ -2,12 +2,15 @@
 
 mod common;
 
+use std::fs;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::Parser;
 use common::{Fixture, NAME};
 use forgescope_cli::{Cli, run};
+use serde_json::{Value, json};
 
 /// Collects the output, and sends commands once the fixture is watched.
 struct Output<'a> {
@@ -127,6 +130,109 @@ fn watch_understands_instructions_that_repeat() {
         fields(&output, "code ")[0].starts_with("rep stosb"),
         "{output}"
     );
+}
+
+/// A path for a file that does not exist yet.
+fn new_file(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_file(&path);
+    path
+}
+
+fn number(value: &Value) -> usize {
+    let digits = value.as_str().unwrap().strip_prefix("0x").unwrap();
+    usize::from_str_radix(digits, 16).unwrap()
+}
+
+#[test]
+fn findings_are_exported() {
+    let mut fixture = Fixture::start();
+    let path = new_file("findings.json");
+    let (pid, address) = (fixture.pid().to_string(), format!("0x{:x}", fixture.health));
+    let args = [
+        "watch",
+        &pid,
+        &address,
+        "--count",
+        "3",
+        "--export",
+        path.to_str().unwrap(),
+    ];
+    let commands = ["hit", "heal", "hit"].as_slice();
+    let output = execute(&args, Some((&mut fixture, commands))).unwrap();
+    assert!(output.contains("Saved to "), "{output}");
+
+    let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(report["format"], "forgescope-watch");
+    assert_eq!(report["version"], 1);
+    assert_eq!(
+        report["process"],
+        json!({"pid": fixture.pid(), "name": NAME})
+    );
+    assert_eq!(
+        report["watch"],
+        json!({"address": address, "size": 4, "access": "write"})
+    );
+    assert_eq!(report["end"], "stopped");
+    let accesses: Vec<_> = report["accesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| [&a["before"], &a["after"], &a["place"]].map(|v| v.as_i64().unwrap()))
+        .collect();
+    assert_eq!(
+        accesses,
+        [[1337, 1330, 0], [1330, 1355, 1], [1355, 1348, 0]]
+    );
+
+    // It says the same as the terminal, and the file has the code there.
+    let program = fs::read(env!("CARGO_BIN_EXE_forgescope-fixture")).unwrap();
+    let places = report["places"].as_array().unwrap();
+    assert_eq!(places.len(), 2);
+    for (place, shown) in places.iter().zip(fields(&output, "at ")) {
+        let code = &place["instruction"];
+        let at = &code["at"]["place"];
+        assert_eq!(at["module"], NAME);
+        assert_eq!(shown, format!("{NAME}+{}", at["rva"].as_str().unwrap()));
+        let offset = number(&code["file_offset"]);
+        let bytes = code["bytes"].as_str().unwrap().split(' ');
+        for (index, byte) in bytes.enumerate() {
+            assert_eq!(format!("{:02x}", program[offset + index]), byte);
+        }
+        let registers = place["registers"].as_array().unwrap();
+        assert!(registers.contains(&json!({"register": "rcx", "offset": "0x10"})));
+        assert_eq!(place["callers"][0]["module"], NAME);
+    }
+}
+
+#[test]
+fn findings_are_exported_when_the_process_ends() {
+    let mut fixture = Fixture::start();
+    let path = new_file("exited.json");
+    let (pid, address) = (fixture.pid().to_string(), format!("0x{:x}", fixture.health));
+    let args = ["watch", &pid, &address, "--export", path.to_str().unwrap()];
+    execute(&args, Some((&mut fixture, &["hit", "exit"]))).unwrap();
+    let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(report["end"], "exited");
+    assert_eq!(report["accesses"][0]["after"], 1330);
+}
+
+#[test]
+fn exporting_never_replaces_a_file() {
+    let mut fixture = Fixture::start();
+    let path = new_file("existing.json");
+    let export = path.to_str().unwrap();
+    let (pid, address) = (fixture.pid().to_string(), format!("0x{:x}", fixture.health));
+    fs::write(&path, "important").unwrap();
+    assert!(execute(&["watch", &pid, &address, "--export", export], None).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"important");
+
+    // Nothing is left behind if watching fails.
+    fs::remove_file(&path).unwrap();
+    assert!(execute(&["watch", &pid, "0x1000", "--export", export], None).is_err());
+    assert!(!path.exists());
+    fixture.send("hit");
+    assert_eq!(fixture.answer(), 1330);
 }
 
 #[test]

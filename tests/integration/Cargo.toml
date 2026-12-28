@@ -17,6 +17,7 @@ forgescope-binary.workspace = true
 forgescope-cli.workspace = true
 forgescope-debug.workspace = true
 forgescope-process.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

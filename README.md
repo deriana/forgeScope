@@ -58,6 +58,8 @@ Function of game.exe, 12 instructions
 
 A process is a pid or an exact name. An address is `0x1f0010` or `game.exe+0x18a4`.
 `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
+`watch --export findings.json` saves the result for other programs, in a
+[documented format](docs/export-format.md).
 
 ForgeScope does not search for values. To find the address in the first place, use
 [MemForge](https://github.com/deriana/memforge) or a similar tool.
@@ -106,6 +108,7 @@ MemForge finds and changes values. ForgeScope explains where the changes come fr
 ## Documentation
 
 - [Product requirements](docs/PRD.md): what it is for, and what comes next
+- [Export format](docs/export-format.md): the JSON file of `watch --export`
 - [Decision records](docs/adr): why it is built this way
 
 ## License
