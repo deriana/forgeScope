@@ -1,0 +1,522 @@
+//! Command line interface of ForgeScope.
+
+mod locate;
+
+use std::error::Error;
+use std::io::Write;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use forgescope_binary::Binary;
+use forgescope_debug::{Access, End, Event, Hit, Watchpoint, watch};
+use forgescope_process::{Process, list};
+
+use locate::{Locator, Place};
+
+type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
+
+/// Find the code behind a value.
+///
+/// ForgeScope only reads. Use it on programs that you own or have permission to
+/// examine.
+#[derive(Debug, Parser)]
+#[command(name = "forgescope", version)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// List processes
+    Ps {
+        /// Only names that contain this text
+        filter: Option<String>,
+    },
+    /// List the programs and libraries that are loaded in a process
+    Modules { target: String },
+    /// List the memory regions of a process
+    Regions {
+        target: String,
+        /// Only the region that contains this address
+        #[arg(long, value_name = "ADDRESS")]
+        at: Option<String>,
+    },
+    /// Show bytes in the memory of a process
+    Read {
+        target: String,
+        /// 0x1f0010 or game.exe+0x18a4
+        address: String,
+        #[arg(default_value_t = 64)]
+        len: usize,
+    },
+    /// Find the code that changes an address
+    Watch {
+        target: String,
+        /// 0x1f0010 or game.exe+0x18a4
+        address: String,
+        /// How many bytes to watch: 1, 2, 4 or 8
+        #[arg(long, default_value_t = 4)]
+        size: u8,
+        #[arg(long, value_enum, default_value_t = AccessArg::Write)]
+        access: AccessArg,
+        /// Stop after this many accesses
+        #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u32).range(1..))]
+        count: u32,
+        /// How many callers to show for each place
+        #[arg(long, default_value_t = 4)]
+        callers: usize,
+    },
+    /// Show the machine code around an address of a process
+    Code {
+        target: String,
+        /// 0x7ff61a2b18a4 or game.exe+0x18a4
+        address: String,
+        /// How many instructions to show before and after it
+        #[arg(long, default_value_t = 10)]
+        context: usize,
+    },
+    /// Inspect a PE or ELF file
+    Binary {
+        file: PathBuf,
+        /// List imported symbols
+        #[arg(long)]
+        imports: bool,
+        /// List exported symbols
+        #[arg(long)]
+        exports: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum AccessArg {
+    Write,
+    /// Reads and writes
+    Any,
+}
+
+/// Runs a command. Setting `cancel` ends it early, without leaving anything
+/// behind in the other process.
+pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
+    match cli.command {
+        Command::Ps { filter } => ps(filter.as_deref().unwrap_or(""), out),
+        Command::Modules { target } => modules(&open(&target)?, out),
+        Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
+        Command::Read {
+            target,
+            address,
+            len,
+        } => {
+            let process = open(&target)?;
+            let address = parse_address(&process, &address)?;
+            read(&process, address, len, out)
+        }
+        Command::Watch {
+            target,
+            address,
+            size,
+            access,
+            count,
+            callers,
+        } => {
+            let process = open(&target)?;
+            let access = match access {
+                AccessArg::Write => Access::Write,
+                AccessArg::Any => Access::ReadOrWrite,
+            };
+            let watchpoint = Watchpoint::new(parse_address(&process, &address)?, size, access)?;
+            watch_address(&process, watchpoint, count, callers, cancel, out)
+        }
+        Command::Code {
+            target,
+            address,
+            context,
+        } => {
+            let process = open(&target)?;
+            let address = parse_address(&process, &address)?;
+            code(&process, address, context, out)
+        }
+        Command::Binary {
+            file,
+            imports,
+            exports,
+        } => binary(&file, imports, exports, out),
+    }
+}
+
+/// Opens a process by its pid or its exact name.
+fn open(target: &str) -> Result<Process> {
+    if let Ok(pid) = target.parse() {
+        return Ok(Process::open(pid)?);
+    }
+    let pids: Vec<u32> = list()?
+        .iter()
+        .filter(|process| process.name.eq_ignore_ascii_case(target))
+        .map(|process| process.pid)
+        .collect();
+    match pids[..] {
+        [] => Err(format!("there is no process named {target}").into()),
+        [pid] => Ok(Process::open(pid)?),
+        _ => Err(format!("several processes are named {target}, choose a pid: {pids:?}").into()),
+    }
+}
+
+/// Understands `0x1f0010` and `game.exe+0x18a4`.
+fn parse_address(process: &Process, text: &str) -> Result<u64> {
+    let (module, number) = match text.rsplit_once('+') {
+        Some((module, number)) => (Some(module), number),
+        None => (None, text),
+    };
+    let number = number
+        .strip_prefix("0x")
+        .or_else(|| number.strip_prefix("0X"))
+        .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+        .ok_or_else(|| format!("{text} is not an address such as 0x1f0010 or game.exe+0x18a4"))?;
+    let Some(name) = module else {
+        return Ok(number);
+    };
+    let modules = process.modules()?;
+    let module = modules
+        .iter()
+        .find(|module| module.name().eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("{name} is not loaded in the process"))?;
+    module
+        .base
+        .checked_add(number)
+        .ok_or_else(|| format!("{text} is past the end of the address space").into())
+}
+
+fn ps(filter: &str, out: &mut dyn Write) -> Result<()> {
+    let filter = filter.to_lowercase();
+    writeln!(out, "{:>7} {:>7}  {:<7} NAME", "PID", "PARENT", "ARCH")?;
+    for process in list()? {
+        if process.name.to_lowercase().contains(&filter) {
+            writeln!(
+                out,
+                "{:>7} {:>7}  {:<7} {}",
+                process.pid,
+                process.parent_pid,
+                process
+                    .architecture
+                    .map_or("-".into(), |known| known.to_string()),
+                clean(&process.name)
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn modules(process: &Process, out: &mut dyn Write) -> Result<()> {
+    writeln!(out, "{:<18} PATH", "BASE")?;
+    for module in process.modules()? {
+        let path = module.path.to_string_lossy();
+        writeln!(out, "0x{:<16x} {}", module.base, clean(&path))?;
+    }
+    Ok(())
+}
+
+fn regions(process: &Process, at: Option<&str>, out: &mut dyn Write) -> Result<()> {
+    let at = at.map(|text| parse_address(process, text)).transpose()?;
+    let mut regions = process.regions()?;
+    if let Some(address) = at {
+        regions.retain(|region| region.contains(address));
+        if regions.is_empty() {
+            return Err(format!("nothing is mapped at 0x{address:x}").into());
+        }
+    }
+    writeln!(
+        out,
+        "{:<18} {:>12}  {:<8} {:<8} FILE",
+        "BASE", "SIZE", "ACCESS", "KIND"
+    )?;
+    for region in regions {
+        let access = match (region.committed, region.guarded) {
+            (false, _) => "reserved".into(),
+            (true, true) => "guard".into(),
+            (true, false) => region.permissions.to_string(),
+        };
+        let file = process
+            .module_at(region.base)
+            .map(|module| module.name())
+            .unwrap_or_default();
+        let line = format!(
+            "0x{:<16x} {:>12}  {access:<8} {:<8} {}",
+            region.base,
+            format!("{} KiB", region.size / 1024),
+            region.kind,
+            clean(&file)
+        );
+        writeln!(out, "{}", line.trim_end())?;
+    }
+    Ok(())
+}
+
+fn read(process: &Process, address: u64, len: usize, out: &mut dyn Write) -> Result<()> {
+    let bytes = process.read(address, len)?;
+    for (index, row) in bytes.chunks(16).enumerate() {
+        let text: String = row
+            .iter()
+            .map(|byte| match byte {
+                b' '..=b'~' => char::from(*byte),
+                _ => '.',
+            })
+            .collect();
+        writeln!(
+            out,
+            "0x{:<16x} {:<47}  {text}",
+            address + index as u64 * 16,
+            hex(row)
+        )?;
+    }
+    if bytes.len() < len {
+        writeln!(
+            out,
+            "only {} of {len} bytes: the memory at 0x{:x} cannot be read",
+            bytes.len(),
+            address + bytes.len() as u64
+        )?;
+    }
+    Ok(())
+}
+
+/// Code that accessed the watched bytes, and who called it.
+#[derive(PartialEq, Eq)]
+struct Site {
+    rip: u64,
+    callers: Vec<Place>,
+}
+
+fn watch_address(
+    process: &Process,
+    watchpoint: Watchpoint,
+    count: u32,
+    callers: usize,
+    cancel: &AtomicBool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let address = watchpoint.address();
+    let value = || value_at(process, address, watchpoint.size());
+    let mut previous = value().ok_or_else(|| format!("0x{address:x} cannot be read"))?;
+    let mut locator = Locator::new(process);
+    let mut sites: Vec<(Site, u32)> = Vec::new();
+    let mut hits = 0;
+    let mut failure = None;
+
+    let end = watch(process, watchpoint, cancel, |event| {
+        let handle = || -> Result<()> {
+            let hit = match event {
+                Event::Armed => {
+                    writeln!(
+                        out,
+                        "Watching {} bytes at 0x{address:x} in process {}. The value is {previous}.",
+                        watchpoint.size(),
+                        process.pid()
+                    )?;
+                    writeln!(out, "Use the program now. Ctrl+C stops watching.")?;
+                    return Ok(out.flush()?);
+                }
+                Event::Hit(hit) => hit,
+            };
+            hits += 1;
+            let current = value().unwrap_or_else(|| "?".into());
+            let change = if current == previous {
+                current.clone()
+            } else {
+                format!("{previous} -> {current}")
+            };
+            previous = current;
+
+            let site = Site {
+                rip: hit.rip,
+                callers: locator.callers(&hit, callers),
+            };
+            write!(out, "\n#{hits}  {change}")?;
+            if let Some((_, first)) = sites.iter().find(|(known, _)| *known == site) {
+                writeln!(out, "  by the same code as #{first}")?;
+            } else {
+                writeln!(out)?;
+                describe(&mut locator, &hit, &site, address, out)?;
+                sites.push((site, hits));
+            }
+            Ok(out.flush()?)
+        };
+        match handle() {
+            Ok(()) if hits < count => ControlFlow::Continue(()),
+            Ok(()) => ControlFlow::Break(()),
+            Err(error) => {
+                failure = Some(error);
+                ControlFlow::Break(())
+            }
+        }
+    })?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    let reason = match end {
+        End::Stopped => "Stopped watching",
+        End::Cancelled => "Cancelled",
+        End::Exited => "The process has exited",
+    };
+    writeln!(
+        out,
+        "\n{reason} after {hits} accesses from {} places.",
+        sites.len()
+    )?;
+    Ok(())
+}
+
+fn describe(
+    locator: &mut Locator<'_>,
+    hit: &Hit,
+    site: &Site,
+    address: u64,
+    out: &mut dyn Write,
+) -> Result<()> {
+    match locator.culprit(hit, address) {
+        Some(instruction) => {
+            let at = instruction.address;
+            let place = locator
+                .place(at)
+                .map_or_else(|| format!("0x{at:x}"), |place| place.to_string());
+            writeln!(out, "    code     {}", instruction.text)?;
+            writeln!(out, "    at       {place}")?;
+            match locator.file_offset(&instruction) {
+                Some(offset) => writeln!(
+                    out,
+                    "    in file  offset 0x{offset:x}: {}",
+                    hex(&instruction.bytes)
+                )?,
+                None => writeln!(out, "    in file  not found, the memory is different")?,
+            }
+        }
+        // Generated code, for example, belongs to no file.
+        None => writeln!(
+            out,
+            "    code     unknown, right before {}",
+            locator
+                .place(hit.rip)
+                .map_or_else(|| format!("0x{:x}", hit.rip), |place| place.to_string())
+        )?,
+    }
+    let bases: Vec<String> = hit
+        .registers
+        .iter()
+        .filter(|(name, value)| *name != "rsp" && *value <= address && address - value < 0x1000)
+        .map(|(name, value)| format!("{name}+0x{:x}", address - value))
+        .collect();
+    if !bases.is_empty() {
+        writeln!(out, "    address  {}", bases.join(", "))?;
+    }
+    for (index, caller) in site.callers.iter().enumerate() {
+        let label = if index == 0 { "callers" } else { "" };
+        writeln!(out, "    {label:<8} {caller}")?;
+    }
+    writeln!(out, "    thread   {}", hit.thread_id)?;
+    Ok(())
+}
+
+/// The value as a signed number.
+fn value_at(process: &Process, address: u64, size: u8) -> Option<String> {
+    let bytes = process.read(address, size.into()).ok()?;
+    Some(match bytes[..] {
+        [a] => i8::from_le_bytes([a]).to_string(),
+        [a, b] => i16::from_le_bytes([a, b]).to_string(),
+        [a, b, c, d] => i32::from_le_bytes([a, b, c, d]).to_string(),
+        _ => i64::from_le_bytes(bytes.try_into().ok()?).to_string(),
+    })
+}
+
+fn code(process: &Process, address: u64, context: usize, out: &mut dyn Write) -> Result<()> {
+    let mut locator = Locator::new(process);
+    let code = locator
+        .code_around(address)
+        .ok_or_else(|| format!("0x{address:x} is not in the code of a file that can be read"))?;
+    let index = code
+        .instructions
+        .iter()
+        .position(|instruction| instruction.end() > address)
+        .ok_or_else(|| format!("the code at 0x{address:x} cannot be read"))?;
+    writeln!(
+        out,
+        "{} of {}, {} instructions\n",
+        if code.exact {
+            "Function"
+        } else {
+            "Code between two functions"
+        },
+        clean(&code.module.name()),
+        code.instructions.len()
+    )?;
+    let first = index.saturating_sub(context);
+    let shown = code.instructions.iter().enumerate().skip(first);
+    for (position, instruction) in shown.take(index - first + context.saturating_add(1)) {
+        writeln!(
+            out,
+            "{} +0x{:<8x} {:<30} {}",
+            if position == index { '>' } else { ' ' },
+            instruction.address - code.module.base,
+            hex(&instruction.bytes),
+            instruction.text
+        )?;
+    }
+    Ok(())
+}
+
+fn binary(file: &PathBuf, imports: bool, exports: bool, out: &mut dyn Write) -> Result<()> {
+    let data = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    let binary = Binary::parse(&data)?;
+    writeln!(out, "format          {}", binary.format)?;
+    writeln!(out, "architecture    {}", binary.architecture)?;
+    writeln!(out, "preferred base  0x{:x}", binary.preferred_base)?;
+    writeln!(out, "entry RVA       0x{:x}", binary.entry)?;
+    writeln!(out, "imports         {}", binary.imports.len())?;
+    writeln!(out, "exports         {}", binary.exports.len())?;
+    writeln!(
+        out,
+        "\n{:<20} {:>10} {:>10} {:>10} {:>10}  ACCESS",
+        "SECTION", "RVA", "SIZE", "OFFSET", "IN FILE"
+    )?;
+    for section in &binary.sections {
+        let flag = |set, letter| if set { letter } else { '-' };
+        writeln!(
+            out,
+            "{:<20} {:>10x} {:>10x} {:>10x} {:>10x}  {}{}{}",
+            clean(&section.name),
+            section.rva,
+            section.size,
+            section.offset,
+            section.file_size,
+            flag(section.read, 'r'),
+            flag(section.write, 'w'),
+            flag(section.execute, 'x')
+        )?;
+    }
+    for (wanted, title, symbols) in [
+        (imports, "IMPORTS", &binary.imports),
+        (exports, "EXPORTS", &binary.exports),
+    ] {
+        if wanted {
+            writeln!(out, "\n{title}")?;
+            for symbol in symbols {
+                let line = format!("{:<24} {}", clean(&symbol.library), clean(&symbol.name));
+                writeln!(out, "{}", line.trim())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let bytes: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    bytes.join(" ")
+}
+
+/// Names come from other programs and files. Control characters in them could
+/// change what the terminal shows.
+fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
