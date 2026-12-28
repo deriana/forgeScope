@@ -10,6 +10,13 @@ use forgescope_process::Process;
 
 pub const NAME: &str = "forgescope-fixture.exe";
 
+/// Whether the tests may do more than usual, as in the CI. Only administrators
+/// can list this folder.
+pub fn is_administrator() -> bool {
+    let windows = std::env::var("SystemRoot").unwrap();
+    std::fs::read_dir(Path::new(&windows).join(r"System32\config")).is_ok()
+}
+
 pub struct Fixture {
     child: Child,
     input: ChildStdin,

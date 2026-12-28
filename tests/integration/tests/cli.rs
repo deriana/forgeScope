@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use clap::Parser;
-use common::{Fixture, NAME};
+use common::{Fixture, NAME, is_administrator};
 use forgescope_binary::{Binary, Symbols};
 use forgescope_cli::{Cli, run};
 use serde_json::{Value, json};
@@ -664,10 +664,13 @@ fn mistakes_are_explained() {
     assert!(error(&["watch", &pid, "0x1000", "--count", "0"]).contains("--count"));
     assert!(error(&["monitor", "no such program"]).contains("no process named"));
     assert!(error(&["files", "no such program"]).contains("no process named"));
-    assert!(error(&["files", "4"]).contains("permission denied"));
     assert!(error(&["connections", "no such program"]).contains("no process named"));
     assert!(error(&["connections", "4294967295"]).contains("no process with pid"));
-    assert!(error(&["monitor", "4"]).contains("permission denied"));
+    // This would work and never end for an administrator.
+    if !is_administrator() {
+        assert!(error(&["files", "4"]).contains("permission denied"));
+        assert!(error(&["monitor", "4"]).contains("permission denied"));
+    }
     assert!(error(&["monitor", &pid, "--interval", "0"]).contains("0.1 to 3600"));
     let heap = format!("0x{:x}", fixture.health);
     assert!(error(&["code", &pid, &heap]).contains("not in the code"));

@@ -269,12 +269,11 @@ impl SourceView<'_> for View {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(windows)]
     fn only_local_files_are_considered() {
         let find = |linked| candidates(Path::new(r"D:\games\game.exe"), linked);
         let next_to_it = Path::new(r"D:\games\game.pdb");

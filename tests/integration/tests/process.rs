@@ -8,7 +8,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{Fixture, NAME};
+use common::{Fixture, NAME, is_administrator};
 use forgescope_binary::Binary;
 use forgescope_process::{Error, Files, Process, RegionKind, Socket, SocketKind, list, sockets};
 
@@ -231,6 +231,8 @@ fn the_end_leaves_a_code_and_the_cpu_time() {
 
 #[test]
 fn the_system_process_is_denied() {
-    let error = Process::open(4).unwrap_err();
-    assert!(matches!(error, Error::PermissionDenied { .. }), "{error}");
+    match Process::open(4) {
+        Ok(_) => assert!(is_administrator()),
+        Err(error) => assert!(matches!(error, Error::PermissionDenied { .. }), "{error}"),
+    }
 }

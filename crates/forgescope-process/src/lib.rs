@@ -236,6 +236,7 @@ pub enum SocketKind {
 }
 
 /// Rejects reads that are too large or that wrap around the address space.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn check_read(address: u64, len: usize) -> Result<()> {
     if len > MAX_READ {
         return Err(Error::InvalidInput(format!(

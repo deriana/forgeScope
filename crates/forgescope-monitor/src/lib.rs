@@ -5,6 +5,9 @@
 //!
 //! The command line and the window both use this, so they report the same.
 
+// No process can be opened there yet, so the compiler sees that much is unused.
+#![cfg_attr(not(windows), allow(unreachable_code))]
+
 mod event;
 mod owners;
 mod record;

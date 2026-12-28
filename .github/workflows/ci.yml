@@ -25,10 +25,21 @@ jobs:
         # Linux can only inspect files so far.
         runner: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+      - name: Test
+        shell: bash
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log
+      # The whole log is only visible after signing in, but these are for everyone.
+      - name: Show what failed
+        if: failure()
+        shell: bash
+        run: |
+          touch test.log
+          grep -A 4 'panicked at' test.log | cut -c 1-600 | head -n 80 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
 
   msrv:
     name: Minimum supported Rust version
@@ -37,6 +48,6 @@ jobs:
       # Takes precedence over rust-toolchain.toml. Keep in sync with Cargo.toml.
       RUSTUP_TOOLCHAIN: "1.88"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup toolchain install 1.88 --profile minimal
       - run: cargo check --workspace --locked
