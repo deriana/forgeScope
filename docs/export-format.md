@@ -1,10 +1,18 @@
-# Export format
+# Export formats
 
-`forgescope watch <process> <address> --export <file>` saves its findings as JSON. The file
-must not exist yet. It is also complete after Ctrl+C or when the process exits.
+`--export <file>` saves what a command found. The file must not exist yet.
 
-This describes version 1. New fields can appear without a new version, so ignore the ones you
-do not know. The version changes if a field is removed or gets another meaning.
+| Command | `format` | Version |
+|---|---|---|
+| `forgescope watch` | `forgescope-watch` | 1 |
+| `forgescope monitor` | `forgescope-monitor` | 1 |
+
+New fields can appear without a new version, so ignore the ones you do not know. The version
+changes if a field is removed or gets another meaning.
+
+## watch
+
+One JSON object. It is also complete after Ctrl+C or when the process exits.
 
 ```json
 {
@@ -67,5 +75,47 @@ do not know. The version changes if a field is removed or gets another meaning.
 Addresses, RVAs and offsets are text, because many JSON readers round large numbers. The values
 are numbers, so this can happen to them with `--size 8`.
 
-The file contains names of modules and functions, addresses and the watched values, but no paths
+This file contains names of modules and functions, addresses and the watched values, but no paths
 and no other memory of the process.
+
+## monitor
+
+One JSON object in each line, also known as JSON Lines. Each line is written right away. So the
+file can be read while ForgeScope is still running, and stays useful if it is ended by force.
+Then only the line with `end` is missing.
+
+```json
+{"type":"start","format":"forgescope-monitor","version":1,"forgescope":"0.1.0","started_at":1798471062457,"program":"chat.exe","pids":[9120],"interval":1.0,"cpus":12,"connections":true,"files":true}
+{"type":"sample","time":0.0,"cpu_percent":null,"ram":104857600,"private":125829120,"processes":1,"threads":31,"handles":812}
+{"type":"sample","time":1.001,"cpu_percent":0.42,"ram":104923136,"private":125894656,"processes":2,"threads":38,"handles":901}
+{"time":1.001,"pid":9184,"type":"started"}
+{"time":1.001,"pid":9120,"type":"connection_opened","protocol":"TCP","state":"connected","local":"192.168.1.20:50114","remote":"203.0.113.7:443"}
+{"time":1.001,"pid":9120,"type":"file_opened","path":"C:\\Users\\me\\chat.db","read":true,"write":true}
+{"type":"end","time":1.52,"reason":"cancelled"}
+```
+
+The first line has the type `start`. Ignore lines with a type that you do not know.
+
+| Type | Meaning |
+|---|---|
+| `start` | What is followed. `started_at` is in milliseconds since 1970 in UTC, `interval` in seconds, and `pids` are the processes that were already there |
+| `sample` | What all processes use together. Memory is in bytes. `cpu_percent` is the share of all CPUs since the last sample, and `null` in the first one. `ram` is `null` if Windows does not tell |
+| `started`, `exited` | A process. `exit_code` is `null` if it is unknown |
+| `loaded`, `unloaded` | A library, with its `path` |
+| `connection_opened`, `connection_closed` | With `--connections`. `state` is `connected`, `listening`, or `open` for UDP. `remote` is `null` if there is no other side or Windows does not tell |
+| `file_opened`, `file_closed` | With `--files`. `read` and `write` tell what for |
+| `skipped` | A process that could not be followed, or not completely, with the `reason` |
+| `end` | `reason` is `stopped` after `--count` samples, `cancelled` by the user, or `exited` with the last process |
+
+`time` is in seconds since the start, and is when the change was noticed. It happened at some
+point after the sample before. What was already open or loaded at the start is not listed, so
+something can be closed that was never opened.
+
+The file contains names of files, folders and users, and the addresses of other computers. Look
+through it before you share it.
+
+For a spreadsheet, PowerShell can turn the samples into a table:
+
+```powershell
+Get-Content chat.jsonl -Encoding UTF8 | ConvertFrom-Json | Where-Object type -eq sample | Export-Csv chat.csv -NoTypeInformation -UseCulture
+```

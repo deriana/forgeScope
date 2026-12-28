@@ -108,8 +108,8 @@ A process is a pid or an exact name. For `monitor`, `connections` and `files`, a
 stands for all processes that have it. An address is `0x1f0010` or `game.exe+0x18a4`.
 `monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
 lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
-`watch --export findings.json` saves the result for other programs, in a
-[documented format](docs/export-format.md).
+`watch` and `monitor` save their results for other programs with `--export <file>`, in
+[documented formats](docs/export-format.md).
 
 ForgeScope does not search for values. To find the address in the first place, use
 [MemForge](https://github.com/deriana/memforge) or a similar tool.
@@ -171,7 +171,7 @@ come from.
 ## Documentation
 
 - [Product requirements](docs/PRD.md): what it is for, and what comes next
-- [Export format](docs/export-format.md): the JSON file of `watch --export`
+- [Export formats](docs/export-format.md): the files of `watch` and `monitor`
 - [Decision records](docs/adr): why it is built this way
 
 ## License

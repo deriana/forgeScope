@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use forgescope_process::{
     Error, Files, Module, OpenFile, Process, Socket, cpu_count, list, sockets,
 };
 
-use crate::{Result, clean, files, name_of, network};
+use crate::record::{Change, Event, Recorder, Sample, Start, with_code};
+use crate::{Result, clean, name_of, network};
 
 /// How long it takes at most to notice that the user cancelled.
 const POLL: Duration = Duration::from_millis(100);
@@ -93,13 +95,17 @@ struct Counts {
     unloaded: usize,
 }
 
-/// What to report apart from the resources and the modules.
-#[derive(Clone, Copy, Debug)]
-pub struct Follow {
+/// What to report and for how long.
+#[derive(Debug)]
+pub struct Options {
+    pub interval: Duration,
+    /// How many samples to take at most.
+    pub count: Option<u32>,
     pub connections: bool,
     pub files: bool,
+    /// A new file for the results.
+    pub export: Option<PathBuf>,
 }
-
 /// Compares what is open with the last sample.
 struct Changes<T> {
     /// `None` until the first sample. What was already there is not news.
@@ -117,20 +123,18 @@ impl<T: Clone + Eq + Hash + Ord> Changes<T> {
         }
     }
 
-    fn update(&mut self, now: Vec<T>, events: &mut Vec<String>, describe: impl Fn(&T) -> String) {
+    /// `event` gets whether something was opened, or closed otherwise.
+    fn update(&mut self, now: Vec<T>, events: &mut Vec<Event>, event: impl Fn(&T, bool) -> Event) {
         let now: HashSet<T> = now.into_iter().collect();
         if let Some(before) = &self.before {
-            let mut report = |label: &str, a: &HashSet<T>, b: &HashSet<T>| {
+            let mut report = |a: &HashSet<T>, b: &HashSet<T>, opened| {
                 let mut only: Vec<&T> = a.difference(b).collect();
                 only.sort();
-                events.extend(
-                    only.iter()
-                        .map(|item| format!("{label} {}", describe(item))),
-                );
+                events.extend(only.iter().map(|item| event(item, opened)));
                 only.len()
             };
-            self.opened += report("opened  ", &now, before);
-            self.closed += report("closed  ", before, &now);
+            self.opened += report(&now, before, true);
+            self.closed += report(before, &now, false);
         }
         self.before = Some(now);
     }
@@ -154,14 +158,14 @@ struct Group {
 
 impl Group {
     /// A pid stands for one process, and a name for all that have it.
-    fn new(target: &str, follow: Follow) -> Result<Self> {
+    fn new(target: &str, options: &Options) -> Result<Self> {
         let mut group = Self {
             name: clean(target),
             by_name: true,
             members: Vec::new(),
             skipped: HashSet::new(),
-            connections: follow.connections.then(Changes::new),
-            files: follow.files.then(Changes::new),
+            connections: options.connections.then(Changes::new),
+            files: options.files.then(Changes::new),
             counts: Counts::default(),
             exit_code: None,
         };
@@ -180,8 +184,19 @@ impl Group {
         self.counts.started > 1
     }
 
-    /// Takes a sample. `events` receives a line for everything that changed.
-    fn update(&mut self, events: &mut Vec<String>) -> Result<Totals> {
+    fn sample(&self, totals: &Totals, cpu_percent: Option<f64>) -> Sample {
+        Sample {
+            cpu_percent,
+            ram: totals.ram,
+            private: totals.private,
+            processes: self.members.len(),
+            threads: totals.threads,
+            handles: totals.handles,
+        }
+    }
+
+    /// Adds everything that changed since the last call to `events`.
+    fn update(&mut self, events: &mut Vec<Event>) -> Result<Totals> {
         let listed = list()?;
         if self.by_name {
             let wanted = |name: &str| clean(name).eq_ignore_ascii_case(&self.name);
@@ -201,18 +216,18 @@ impl Group {
                     Ok(process) => {
                         self.members.push(Member::new(process));
                         self.counts.started += 1;
-                        events.push(format!("started  process {pid}"));
+                        events.push(Event::new(pid, Change::Started));
                     }
                     Err(Error::ProcessNotFound(_) | Error::ProcessExited(_)) => {}
                     Err(error) => {
                         self.skipped.insert(pid);
-                        events.push(format!("skipped  {error}"));
+                        let reason = error.to_string();
+                        events.push(Event::new(pid, Change::Skipped { reason }));
                     }
                 }
             }
         }
 
-        let plural = self.is_plural();
         let mut totals = Totals {
             cpu_time: Duration::ZERO,
             ram: Some(0),
@@ -230,12 +245,8 @@ impl Group {
                 Err(Error::ProcessExited(_)) => {
                     self.exit_code = member.process.exit_code();
                     self.counts.exited += 1;
-                    if plural {
-                        events.push(format!(
-                            "exited   process {pid}{}",
-                            with_code(self.exit_code)
-                        ));
-                    }
+                    let exit_code = self.exit_code;
+                    events.push(Event::new(pid, Change::Exited { exit_code }));
                     return false;
                 }
                 Err(error) => {
@@ -252,13 +263,8 @@ impl Group {
             let [loaded, unloaded] = member.changes();
             self.counts.loaded += loaded.len();
             self.counts.unloaded += unloaded.len();
-            let owner = owner(pid, plural);
-            for (label, modules) in [("loaded  ", loaded), ("unloaded", unloaded)] {
-                for module in modules {
-                    let path = clean(&module.path.to_string_lossy());
-                    events.push(format!("{label} {path}{owner}"));
-                }
-            }
+            events.extend(loaded.iter().map(|m| Event::module(pid, m, true)));
+            events.extend(unloaded.iter().map(|m| Event::module(pid, m, false)));
             true
         });
         if let Some(error) = failure {
@@ -269,25 +275,19 @@ impl Group {
         Ok(totals)
     }
 
-    fn follow_connections(&mut self, events: &mut Vec<String>) -> Result<()> {
-        let plural = self.is_plural();
+    fn follow_connections(&mut self, events: &mut Vec<Event>) -> Result<()> {
         let Some(changes) = &mut self.connections else {
             return Ok(());
         };
         let mut now = sockets()?;
         now.retain(|socket| {
             let is_ours = self.members.iter().any(|m| m.process.pid() == socket.pid);
-            is_ours && network::describe(socket).is_some()
+            is_ours && network::is_open(socket)
         });
-        changes.update(now, events, |socket| {
-            let what = network::describe(socket).unwrap_or_default();
-            format!("{what}{}", owner(socket.pid, plural))
-        });
+        changes.update(now, events, Event::connection);
         Ok(())
     }
-
-    fn follow_files(&mut self, events: &mut Vec<String>) -> Result<()> {
-        let plural = self.is_plural();
+    fn follow_files(&mut self, events: &mut Vec<Event>) -> Result<()> {
         let Some(changes) = &mut self.files else {
             return Ok(());
         };
@@ -302,7 +302,8 @@ impl Group {
                     Ok(files) => member.files.insert(Some(files)).as_mut().unwrap(),
                     Err(error) => {
                         if !member.process.has_exited() {
-                            events.push(format!("skipped  {error}"));
+                            let reason = error.to_string();
+                            events.push(Event::new(pid, Change::Skipped { reason }));
                         }
                         member.files = Some(None);
                         continue;
@@ -316,11 +317,12 @@ impl Group {
                 Err(error) => return Err(error.into()),
             }
         }
-        changes.update(now, events, |(pid, file)| {
-            format!("{}{}", files::describe(file), owner(*pid, plural))
+        changes.update(now, events, |(pid, file), opened| {
+            Event::file(*pid, file, opened)
         });
         Ok(())
     }
+
     /// Returns `false` if the user cancelled. The end of all processes ends the
     /// wait early.
     fn wait_until(&self, end: Instant, cancel: &AtomicBool) -> bool {
@@ -337,28 +339,47 @@ impl Group {
     }
 }
 
-/// Shows a line for each `interval`, up to `count` of them.
+/// Shows a line for each interval, and saves the same if asked.
 pub fn monitor(
     target: &str,
-    interval: Duration,
-    count: Option<u32>,
-    follow: Follow,
+    options: &Options,
     cancel: &AtomicBool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let cpus = cpu_count();
-    let mut group = Group::new(target, follow)?;
+    let mut group = Group::new(target, options)?;
     let mut events = Vec::new();
     let start = Instant::now();
     let first = group.update(&mut events)?;
     // It was already there, so only problems are worth mentioning.
-    events.retain(|event| event.starts_with("skipped"));
+    events.retain(|event| matches!(event.change, Change::Skipped { .. }));
     match &group.members[..] {
         [] if group.counts.exited > 0 => return Err("the process has just exited".into()),
         [] if events.is_empty() => {
             return Err(format!("there is no process named {}", group.name).into());
         }
-        [] => return Err(events.join("\n").into()),
+        [] => {
+            let problems: Vec<String> = events.iter().map(|event| event.describe(true)).collect();
+            return Err(problems.join("\n").into());
+        }
+        _ => {}
+    }
+    // Nothing is created if there is nothing to follow.
+    let mut recorder = match &options.export {
+        Some(path) => Some(Recorder::create(
+            path,
+            &Start {
+                program: &group.name,
+                pids: group.members.iter().map(|m| m.process.pid()).collect(),
+                interval: options.interval.as_secs_f64(),
+                cpus,
+                connections: options.connections,
+                files: options.files,
+            },
+        )?),
+        None => None,
+    };
+    match &group.members[..] {
         [one] => writeln!(
             out,
             "Monitoring {}, process {}, with {} modules loaded. Ctrl+C stops.\n",
@@ -379,40 +400,60 @@ pub fn monitor(
         "{:>9} {:>7} {:>12} {:>12} {:>9} {:>8} {:>8}",
         "TIME", "CPU", "RAM", "PRIVATE", "PROCESSES", "THREADS", "HANDLES"
     )?;
-    show(&first, group.members.len(), Duration::ZERO, None, out)?;
-    show_events(&mut events, out)?;
+    let mut report = |time, sample: Option<&Sample>, events: &mut Vec<Event>, plural| {
+        // The file comes first, as the terminal may be gone.
+        if let Some(recorder) = &mut recorder {
+            recorder.add(time, sample, events)?;
+        }
+        if let Some(sample) = sample {
+            show(time, sample, out)?;
+        }
+        show_events(events, plural, out)
+    };
+    let sample = group.sample(&first, None);
+    report(
+        Duration::ZERO,
+        Some(&sample),
+        &mut events,
+        group.is_plural(),
+    )?;
 
     let mut last = start;
     let mut most_ram = first.ram;
     let mut cpu_time = Duration::ZERO;
     let mut lines = 1;
-    let end = loop {
-        if count.is_some_and(|count| lines >= count) {
-            break "Stopped".to_owned();
+    let (reason, end) = loop {
+        if options.count.is_some_and(|count| lines >= count) {
+            break ("stopped", "Stopped".to_owned());
         }
-        if !group.wait_until(last + interval, cancel) {
-            break "Cancelled".to_owned();
+        if !group.wait_until(last + options.interval, cancel) {
+            break ("cancelled", "Cancelled".to_owned());
         }
         let now = Instant::now();
         let totals = group.update(&mut events)?;
         if group.members.is_empty() {
-            show_events(&mut events, out)?;
-            break if group.is_plural() {
+            report(now - start, None, &mut events, group.is_plural())?;
+            let end = if group.is_plural() {
                 "All processes have exited".to_owned()
             } else {
                 format!("The process has exited{}", with_code(group.exit_code))
             };
+            break ("exited", end);
         }
         let cpu = percent(totals.cpu_time, now - last, cpus);
-        show(&totals, group.members.len(), now - start, Some(cpu), out)?;
-        show_events(&mut events, out)?;
+        let sample = group.sample(&totals, Some(cpu));
+        report(now - start, Some(&sample), &mut events, group.is_plural())?;
         cpu_time += totals.cpu_time;
         most_ram = most_ram.max(totals.ram);
         last = now;
         lines += 1;
     };
+    let elapsed = start.elapsed();
+    if let Some(recorder) = recorder {
+        recorder.finish(elapsed, reason)?;
+    }
 
-    writeln!(out, "\n{end} after {:.1} s.", start.elapsed().as_secs_f64())?;
+    writeln!(out, "\n{end} after {:.1} s.", elapsed.as_secs_f64())?;
     let counts = &group.counts;
     if lines > 1 {
         writeln!(
@@ -439,36 +480,37 @@ pub fn monitor(
             counts.exited
         )?;
     }
+    if let Some(path) = &options.export {
+        writeln!(out, "Saved to {}", path.display())?;
+    }
     Ok(())
 }
 
-fn show(
-    totals: &Totals,
-    processes: usize,
-    time: Duration,
-    cpu: Option<f64>,
-    out: &mut dyn Write,
-) -> Result<()> {
+fn show(time: Duration, sample: &Sample, out: &mut dyn Write) -> Result<()> {
+    let cpu = sample.cpu_percent;
     writeln!(
         out,
-        "{:>9} {:>7} {:>12} {:>12} {processes:>9} {:>8} {:>8}",
+        "{:>9} {:>7} {:>12} {:>12} {:>9} {:>8} {:>8}",
         format!("{:.1} s", time.as_secs_f64()),
         cpu.map_or("-".into(), |cpu| format!("{cpu:.1}%")),
-        mebibytes(totals.ram),
-        mebibytes(Some(totals.private)),
-        totals.threads,
-        totals.handles
+        mebibytes(sample.ram),
+        mebibytes(Some(sample.private)),
+        sample.processes,
+        sample.threads,
+        sample.handles
     )?;
     Ok(())
 }
 
-fn show_events(events: &mut Vec<String>, out: &mut dyn Write) -> Result<()> {
+fn show_events(events: &mut Vec<Event>, plural: bool, out: &mut dyn Write) -> Result<()> {
     for event in events.drain(..) {
-        writeln!(out, "{:>9} {event}", "")?;
+        // The last line already tells that a single process has ended.
+        if plural || !matches!(event.change, Change::Exited { .. }) {
+            writeln!(out, "{:>9} {}", "", event.describe(plural))?;
+        }
     }
     Ok(out.flush()?)
 }
-
 /// The share of all CPUs together, so 100% is the whole computer.
 fn percent(used: Duration, elapsed: Duration, cpus: u32) -> f64 {
     let available = elapsed.as_secs_f64() * f64::from(cpus.max(1));
@@ -483,30 +525,6 @@ fn mebibytes(bytes: Option<u64>) -> String {
     bytes.map_or("-".into(), |bytes| {
         format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20))
     })
-}
-
-/// Names the process if there are several.
-fn owner(pid: u32, plural: bool) -> String {
-    if plural {
-        format!(" (process {pid})")
-    } else {
-        String::new()
-    }
-}
-
-fn with_code(code: Option<u32>) -> String {
-    code.map_or(String::new(), |code| {
-        format!(" with code {}", exit_code(code))
-    })
-}
-
-/// Windows ends programs with codes such as 0xc0000005 if they crash.
-fn exit_code(code: u32) -> String {
-    if code > i32::MAX as u32 {
-        format!("0x{code:x}")
-    } else {
-        code.to_string()
-    }
 }
 
 /// Understands seconds such as `0.5`.
@@ -530,13 +548,6 @@ mod tests {
         assert_eq!(percent(second * 4, second, 4), 100.0);
         assert_eq!(percent(second * 5, second, 4), 100.0);
         assert_eq!(percent(second, Duration::ZERO, 4), 0.0);
-    }
-
-    #[test]
-    fn crashes_have_their_usual_code() {
-        assert_eq!(exit_code(0), "0");
-        assert_eq!(exit_code(101), "101");
-        assert_eq!(exit_code(0xc000_0005), "0xc0000005");
     }
 
     #[test]

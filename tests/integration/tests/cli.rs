@@ -513,6 +513,109 @@ fn files_are_listed_and_followed() {
     assert!(!listed(&pid).contains(&line));
 }
 
+/// Each complete line of a recording.
+fn records(path: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(path).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn monitoring_is_recorded() {
+    let path = new_file("monitor.jsonl");
+    let data = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("recorded file.txt");
+    fs::write(&data, "text").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = listener.local_addr().unwrap().to_string();
+    let mut fixture = Fixture::start();
+    let pid = fixture.pid();
+    let target = pid.to_string();
+
+    let output = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let pause = || std::thread::sleep(std::time::Duration::from_millis(400));
+            pause();
+            // It is useful before the end.
+            let so_far = records(&path);
+            assert_eq!(so_far[0]["type"], "start");
+            assert_eq!(so_far[1]["type"], "sample");
+            for command in [format!("connect {server}"), "library".into()] {
+                fixture.send(&command);
+                fixture.answer();
+            }
+            fixture.send(&format!("open {}", data.display()));
+            fixture.answer();
+            pause();
+            fixture.send("exit");
+        });
+        let export = path.to_str().unwrap();
+        let args = ["monitor", &target, "--interval", "0.1", "--export", export];
+        let args = [&args[..], &["--files", "--connections"]].concat();
+        execute(&args, None).unwrap()
+    });
+    assert!(output.ends_with(&format!("Saved to {}\n", path.display())));
+
+    let records = records(&path);
+    let first = &records[0];
+    assert_eq!(first["format"], "forgescope-monitor");
+    assert_eq!(first["version"], 1);
+    assert_eq!(first["program"], NAME);
+    assert_eq!(first["pids"], json!([pid]));
+    assert_eq!(first["interval"], 0.1);
+    assert_eq!([&first["connections"], &first["files"]], [true, true]);
+    assert!(first["started_at"].as_u64().unwrap() > 1_700_000_000_000);
+
+    let of_type =
+        |kind: &str| -> Vec<&Value> { records.iter().filter(|r| r["type"] == kind).collect() };
+    // The same lines as on the screen.
+    let samples = of_type("sample");
+    let lines = output.lines().filter(|line| line.contains(" MiB ")).count();
+    assert_eq!(samples.len(), lines, "{output}");
+    assert_eq!(samples[0]["cpu_percent"], Value::Null);
+    assert_eq!(samples[0]["time"], 0.0);
+    assert_eq!(samples[1]["processes"], 1);
+    assert!(samples[1]["cpu_percent"].is_f64());
+    assert!(samples[1]["ram"].as_u64().unwrap() > 0);
+
+    let connected = of_type("connection_opened");
+    assert_eq!(connected.len(), 1, "{connected:?}");
+    assert_eq!(connected[0]["remote"], server);
+    assert_eq!(connected[0]["protocol"], "TCP");
+    let opened = of_type("file_opened");
+    let opened = opened.iter().find(|r| r["path"] == data.to_str().unwrap());
+    assert_eq!(opened.unwrap()["write"], true);
+    let loaded = of_type("loaded");
+    let is_version = |r: &&Value| r["path"].as_str().unwrap().ends_with("version.dll");
+    assert!(loaded.iter().any(is_version), "{loaded:?}");
+
+    let exited = of_type("exited");
+    assert_eq!([&exited[0]["pid"], &exited[0]["exit_code"]], [pid, 0]);
+    let last = records.last().unwrap();
+    assert_eq!([&last["type"], &last["reason"]], ["end", "exited"]);
+    let times: Vec<f64> = records[1..]
+        .iter()
+        .map(|r| r["time"].as_f64().unwrap())
+        .collect();
+    assert!(times.is_sorted(), "{times:?}");
+}
+
+#[test]
+fn recording_never_replaces_a_file() {
+    let fixture = Fixture::start();
+    let path = new_file("existing.jsonl");
+    let export = path.to_str().unwrap();
+    // Nothing is created if there is nothing to follow.
+    assert!(execute(&["monitor", "no such program", "--export", export], None).is_err());
+    assert!(!path.exists());
+
+    fs::write(&path, "important").unwrap();
+    let pid = fixture.pid().to_string();
+    let error = execute(&["monitor", &pid, "--export", export], None).unwrap_err();
+    assert!(error.contains("existing.jsonl"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"important");
+}
+
 #[test]
 fn monitoring_ends_with_the_process() {
     let mut fixture = Fixture::start();

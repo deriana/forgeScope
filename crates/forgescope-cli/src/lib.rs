@@ -4,6 +4,7 @@ mod files;
 mod locate;
 mod monitor;
 mod network;
+mod record;
 mod report;
 
 use std::error::Error;
@@ -58,6 +59,9 @@ enum Command {
         /// Also report files that are opened or closed
         #[arg(long)]
         files: bool,
+        /// Save the same in a new file, with one JSON object in each line
+        #[arg(long, value_name = "FILE")]
+        export: Option<PathBuf>,
     },
     /// List the network connections of a program
     Connections {
@@ -145,9 +149,16 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             count,
             connections,
             files,
+            export,
         } => {
-            let follow = monitor::Follow { connections, files };
-            monitor::monitor(&target, interval, count, follow, cancel, out)
+            let options = monitor::Options {
+                interval,
+                count,
+                connections,
+                files,
+                export,
+            };
+            monitor::monitor(&target, &options, cancel, out)
         }
         Command::Files { target } => files::files(&target, out),
         Command::Connections { target } => network::connections(&target, out),

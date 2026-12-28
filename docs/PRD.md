@@ -60,7 +60,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-016 | Follow the CPU time, memory, threads and handles of a process | Must | Done |
 | PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Done |
 | PR-018 | Follow a program that consists of several processes, such as a browser | Should | Done, for processes with the same name |
-| PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
+| PR-019 | Export what was followed in a versioned format | Should | Done |
 | PR-020 | Report the files that a process opens | Should | Done, for files that stay open for a while |
 | PR-021 | Report the network connections of a process | Should | Done, without the other side of UDP |
 | PR-022 | Show all of this in a window | Could | Planned, stage 3 |
@@ -99,8 +99,8 @@ run yet.
 - A path in a file cannot make ForgeScope contact another computer. See
   [decision 0003](adr/0003-function-names-from-pdb.md).
 - Names from files and processes cannot send control characters to the terminal.
-- An export contains the watched values and the instructions, but no other memory. It never
-  replaces a file.
+- An export of `watch` contains the watched values and the instructions, and one of `monitor`
+  what is on the screen, but no other memory. It never replaces a file.
 
 ## Open questions
 
