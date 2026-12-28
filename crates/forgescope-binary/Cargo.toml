@@ -1,0 +1,16 @@
+[package]
+name = "forgescope-binary"
+description = "Inspects PE and ELF files and decodes x86 machine code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+iced-x86.workspace = true
+object.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
