@@ -14,6 +14,7 @@ fn the_fixture_is_listed() {
     let processes = list().unwrap();
     let found = processes.iter().find(|p| p.pid == fixture.pid()).unwrap();
     assert_eq!(found.name, NAME);
+    assert!(found.threads >= 1);
     assert_eq!(found.parent_pid, std::process::id());
     assert!(found.path.as_ref().unwrap().ends_with(NAME));
 }
@@ -76,6 +77,9 @@ fn a_loaded_module_matches_its_file() {
             .any(|m| m.name().eq_ignore_ascii_case("ntdll.dll"))
     );
     let module = modules.iter().find(|m| m.name() == NAME).unwrap();
+    let bases = process.module_bases().unwrap();
+    assert_eq!(bases.len(), modules.len());
+    assert!(modules.iter().all(|m| bases.contains(&m.base)));
 
     let data = std::fs::read(&module.path).unwrap();
     let binary = Binary::parse(&data).unwrap();
@@ -103,13 +107,13 @@ fn work_and_memory_are_measured() {
     let mut fixture = Fixture::start();
     let process = fixture.open();
     let before = process.usage().unwrap();
-    assert!(before.threads >= 1 && before.handles > 0 && before.ram > 0);
+    assert!(before.handles > 0 && before.ram > Some(0), "{before:?}");
+    let before_cpu = process.cpu_time().unwrap();
 
     fixture.send("work");
     fixture.answer();
-    let after = process.usage().unwrap();
     // The other tests need the CPU as well, so it can be less than 500 ms.
-    let used = after.cpu_time - before.cpu_time;
+    let used = process.cpu_time().unwrap() - before_cpu;
     assert!(used >= Duration::from_millis(100), "{used:?}");
     assert!(used <= Duration::from_millis(1000), "{used:?}");
 
@@ -117,18 +121,25 @@ fn work_and_memory_are_measured() {
     fixture.answer();
     let after = process.usage().unwrap();
     assert!(after.private - before.private >= 64 << 20, "{after:?}");
-    assert!(after.ram - before.ram >= 60 << 20, "{after:?}");
+    assert!(
+        after.ram.unwrap() - before.ram.unwrap() >= 60 << 20,
+        "{after:?}"
+    );
 }
 
 #[test]
-fn the_end_can_be_waited_for() {
+fn the_end_leaves_a_code_and_the_cpu_time() {
     let mut fixture = Fixture::start();
     let process = fixture.open();
-    assert!(!process.wait(Duration::from_millis(20)));
     assert_eq!(process.exit_code(), None);
     fixture.send("exit");
-    assert!(process.wait(Duration::from_secs(5)));
+    assert!(fixture.wait_for_exit());
     assert_eq!(process.exit_code(), Some(0));
+    assert!(process.cpu_time().is_ok());
+    assert!(matches!(
+        process.module_bases(),
+        Err(Error::ProcessExited(_))
+    ));
     assert!(matches!(process.usage(), Err(Error::ProcessExited(_))));
 }
 

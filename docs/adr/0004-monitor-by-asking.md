@@ -19,9 +19,13 @@ The third for stage 1. Stage 2 needs events for files and connections, and gets 
 its own.
 
 - CPU time is a share of all CPUs, so 100% is the whole computer.
-- RAM is the working set. It includes libraries that other processes share, so the RAM of
-  several processes cannot be added up. `PRIVATE` can.
-- Libraries are compared by base address and path with the ones from the line before.
+- RAM is the private working set. The normal one includes libraries that other processes share,
+  and would count them once for each process of a browser.
+- A name stands for all processes that have it, including new ones. Following the children
+  instead would add programs that were only started from there, such as from a terminal.
+- Libraries come from the list that the loader of the program keeps. Searching the memory, as
+  `modules` does, found the same ones in Chrome, Discord and the Explorer, but took about
+  230 ms instead of 1 ms for the 28 processes of Chrome.
 
 ## Consequences
 
@@ -29,4 +33,8 @@ its own.
   likely, but never impossible.
 - Nothing has to be cleaned up. Ending ForgeScope by force is harmless here, unlike with
   `watch`.
-- Each line reads the list of all processes, because only that has the number of threads.
+- A library that replaces another one at the same address between two lines is not noticed.
+- Each line reads the list of all processes once, because only that has the number of threads
+  and the new processes.
+- Versions of Windows that do not know the private working set show `-` for the RAM. This is
+  not tested.

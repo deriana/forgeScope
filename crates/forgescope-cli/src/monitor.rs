@@ -1,158 +1,356 @@
-//! Follows what a process uses, by asking the OS again and again.
+//! Follows what a program uses, by asking the OS again and again.
 //!
-//! This does not attach to the process, so nothing can be left behind in it.
+//! This does not attach to any process, so nothing can be left behind in one.
 //! Whatever starts and ends between two samples goes unnoticed.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 
-use forgescope_process::{Error, Module, Process, Usage, cpu_count};
+use forgescope_process::{Error, Module, Process, cpu_count, list};
 
-use crate::{Result, clean};
+use crate::{Result, clean, name_of};
 
 /// How long it takes at most to notice that the user cancelled.
 const POLL: Duration = Duration::from_millis(100);
 
-struct Sample {
-    at: Instant,
-    usage: Usage,
-    modules: Vec<Module>,
+/// A process that is being followed. While it is open, Windows does not give
+/// its pid to another one.
+struct Member {
+    process: Process,
+    cpu_time: Duration,
+    /// `None` until they could be listed for the first time.
+    modules: Option<Vec<Module>>,
 }
 
-impl Sample {
-    /// `None` if the process has exited.
-    fn take(process: &Process) -> Result<Option<Self>> {
-        let sample = || {
-            Ok(Self {
-                at: Instant::now(),
-                usage: process.usage()?,
-                modules: process.modules()?,
-            })
-        };
-        match sample() {
-            Ok(sample) => Ok(Some(sample)),
-            Err(Error::ProcessExited(_)) => Ok(None),
-            Err(error) => Err(error.into()),
+impl Member {
+    fn new(process: Process) -> Self {
+        Self {
+            process,
+            cpu_time: Duration::ZERO,
+            modules: None,
         }
+    }
+
+    /// The CPU time since the last call, or since the process started.
+    fn used(&mut self) -> Duration {
+        let now = self.process.cpu_time().unwrap_or(self.cpu_time);
+        let used = now.saturating_sub(self.cpu_time);
+        self.cpu_time = now;
+        used
+    }
+
+    /// The modules that were loaded and unloaded since the last call.
+    fn changes(&mut self) -> [Vec<Module>; 2] {
+        // The process may be changing its list right now. Then the next sample
+        // shows the difference.
+        let Ok(bases) = self.process.module_bases() else {
+            return [Vec::new(), Vec::new()];
+        };
+        let is_first = self.modules.is_none();
+        let mut before = self.modules.take().unwrap_or_default();
+        let (mut now, mut loaded) = (Vec::new(), Vec::new());
+        for base in bases {
+            if let Some(index) = before.iter().position(|module| module.base == base) {
+                now.push(before.swap_remove(index));
+            } else if let Some(module) = self.process.module(base) {
+                if !is_first {
+                    loaded.push(module.clone());
+                }
+                now.push(module);
+            }
+        }
+        self.modules = Some(now);
+        [loaded, before]
     }
 }
 
-enum Wait {
-    Elapsed,
-    Cancelled,
-    Exited,
+/// What all followed processes use together.
+struct Totals {
+    /// Since the last sample.
+    cpu_time: Duration,
+    /// `None` if the OS does not tell.
+    ram: Option<u64>,
+    private: u64,
+    threads: u32,
+    handles: u32,
 }
 
-fn wait_until(process: &Process, end: Instant, cancel: &AtomicBool) -> Wait {
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Wait::Cancelled;
+/// Counts what happened since the beginning.
+#[derive(Default)]
+struct Counts {
+    started: u32,
+    exited: u32,
+    loaded: usize,
+    unloaded: usize,
+}
+
+struct Group {
+    name: String,
+    /// Whether other processes with the same name belong to it.
+    by_name: bool,
+    members: Vec<Member>,
+    /// Processes that cannot be opened. They are only mentioned once.
+    skipped: HashSet<u32>,
+    counts: Counts,
+    /// Of the last process that ended.
+    exit_code: Option<u32>,
+}
+
+impl Group {
+    /// A pid stands for one process, and a name for all that have it.
+    fn new(target: &str) -> Result<Self> {
+        let mut group = Self {
+            name: clean(target),
+            by_name: true,
+            members: Vec::new(),
+            skipped: HashSet::new(),
+            counts: Counts::default(),
+            exit_code: None,
+        };
+        if let Ok(pid) = target.parse() {
+            let process = Process::open(pid)?;
+            group.name = name_of(&process)?.unwrap_or_else(|| "a program".into());
+            group.by_name = false;
+            group.members.push(Member::new(process));
+            group.counts.started = 1;
         }
-        let left = end.saturating_duration_since(Instant::now());
-        if process.wait(left.min(POLL)) {
-            return Wait::Exited;
+        Ok(group)
+    }
+
+    /// Whether more than one process was followed so far.
+    fn is_plural(&self) -> bool {
+        self.counts.started > 1
+    }
+
+    /// Takes a sample. `events` receives a line for everything that changed.
+    fn update(&mut self, events: &mut Vec<String>) -> Result<Totals> {
+        let listed = list()?;
+        if self.by_name {
+            let wanted = |name: &str| clean(name).eq_ignore_ascii_case(&self.name);
+            let found: Vec<u32> = listed
+                .iter()
+                .filter(|listed| wanted(&listed.name))
+                .map(|listed| listed.pid)
+                .collect();
+            self.skipped.retain(|pid| found.contains(pid));
+            for pid in found {
+                if self.skipped.contains(&pid)
+                    || self.members.iter().any(|m| m.process.pid() == pid)
+                {
+                    continue;
+                }
+                match Process::open(pid) {
+                    Ok(process) => {
+                        self.members.push(Member::new(process));
+                        self.counts.started += 1;
+                        events.push(format!("started  process {pid}"));
+                    }
+                    Err(Error::ProcessNotFound(_) | Error::ProcessExited(_)) => {}
+                    Err(error) => {
+                        self.skipped.insert(pid);
+                        events.push(format!("skipped  {error}"));
+                    }
+                }
+            }
         }
-        if left <= POLL {
-            return Wait::Elapsed;
+
+        let plural = self.is_plural();
+        let mut totals = Totals {
+            cpu_time: Duration::ZERO,
+            ram: Some(0),
+            private: 0,
+            threads: 0,
+            handles: 0,
+        };
+        let mut failure = None;
+        self.members.retain_mut(|member| {
+            let pid = member.process.pid();
+            // This also counts what was used right before the end.
+            totals.cpu_time += member.used();
+            let usage = match member.process.usage() {
+                Ok(usage) => usage,
+                Err(Error::ProcessExited(_)) => {
+                    self.exit_code = member.process.exit_code();
+                    self.counts.exited += 1;
+                    if plural {
+                        events.push(format!(
+                            "exited   process {pid}{}",
+                            with_code(self.exit_code)
+                        ));
+                    }
+                    return false;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    return true;
+                }
+            };
+            totals.ram = totals.ram.zip(usage.ram).map(|(sum, ram)| sum + ram);
+            totals.private += usage.private;
+            totals.handles += usage.handles;
+            let process = listed.iter().find(|listed| listed.pid == pid);
+            totals.threads += process.map_or(0, |process| process.threads);
+
+            let [loaded, unloaded] = member.changes();
+            self.counts.loaded += loaded.len();
+            self.counts.unloaded += unloaded.len();
+            let owner = if plural {
+                format!(" (process {pid})")
+            } else {
+                String::new()
+            };
+            for (label, modules) in [("loaded  ", loaded), ("unloaded", unloaded)] {
+                for module in modules {
+                    let path = clean(&module.path.to_string_lossy());
+                    events.push(format!("{label} {path}{owner}"));
+                }
+            }
+            true
+        });
+        failure.map_or(Ok(totals), |error| Err(error.into()))
+    }
+
+    /// Returns `false` if the user cancelled. The end of all processes ends the
+    /// wait early.
+    fn wait_until(&self, end: Instant, cancel: &AtomicBool) -> bool {
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.members.iter().all(|m| m.process.has_exited()) {
+                return true;
+            }
+            thread::sleep(left.min(POLL));
         }
     }
 }
 
 /// Shows a line for each `interval`, up to `count` of them.
 pub fn monitor(
-    process: &Process,
-    name: &str,
+    target: &str,
     interval: Duration,
     count: Option<u32>,
     cancel: &AtomicBool,
     out: &mut dyn Write,
 ) -> Result<()> {
     let cpus = cpu_count();
-    let first = Sample::take(process)?.ok_or(Error::ProcessExited(process.pid()))?;
+    let mut group = Group::new(target)?;
+    let mut events = Vec::new();
+    let start = Instant::now();
+    let first = group.update(&mut events)?;
+    // It was already there, so only problems are worth mentioning.
+    events.retain(|event| event.starts_with("skipped"));
+    match &group.members[..] {
+        [] if group.counts.exited > 0 => return Err("the process has just exited".into()),
+        [] if events.is_empty() => {
+            return Err(format!("there is no process named {}", group.name).into());
+        }
+        [] => return Err(events.join("\n").into()),
+        [one] => writeln!(
+            out,
+            "Monitoring {}, process {}, with {} modules loaded. Ctrl+C stops.\n",
+            group.name,
+            one.process.pid(),
+            one.modules.as_ref().map_or(0, Vec::len)
+        )?,
+        all => writeln!(
+            out,
+            "Monitoring {}, {} processes. Ctrl+C stops.\n",
+            group.name,
+            all.len()
+        )?,
+    }
+    let at_start = group.members.len() as u32;
     writeln!(
         out,
-        "Monitoring {name}, process {}, with {} modules loaded. Ctrl+C stops.\n",
-        process.pid(),
-        first.modules.len()
+        "{:>9} {:>7} {:>12} {:>12} {:>9} {:>8} {:>8}",
+        "TIME", "CPU", "RAM", "PRIVATE", "PROCESSES", "THREADS", "HANDLES"
     )?;
-    writeln!(
-        out,
-        "{:>9} {:>7} {:>12} {:>12} {:>8} {:>8}",
-        "TIME", "CPU", "RAM", "PRIVATE", "THREADS", "HANDLES"
-    )?;
-    let (start, first_cpu) = (first.at, first.usage.cpu_time);
-    let mut most_ram = first.usage.ram;
-    let [mut loaded, mut unloaded] = [0, 0];
-    show(&first.usage, Duration::ZERO, None, out)?;
-    out.flush()?;
+    show(&first, group.members.len(), Duration::ZERO, None, out)?;
+    show_events(&mut events, out)?;
 
-    let mut last = first;
+    let mut last = start;
+    let mut most_ram = first.ram;
+    let mut cpu_time = Duration::ZERO;
     let mut lines = 1;
     let end = loop {
         if count.is_some_and(|count| lines >= count) {
             break "Stopped".to_owned();
         }
-        let next = match wait_until(process, last.at + interval, cancel) {
-            Wait::Elapsed => Sample::take(process)?,
-            Wait::Cancelled => break "Cancelled".to_owned(),
-            Wait::Exited => None,
-        };
-        let Some(next) = next else {
-            let code = process.exit_code().map(exit_code);
-            break format!(
-                "The process has exited{}",
-                code.map_or(String::new(), |code| format!(" with code {code}"))
-            );
-        };
-        let used = next.usage.cpu_time.saturating_sub(last.usage.cpu_time);
-        let cpu = percent(used, next.at - last.at, cpus);
-        show(&next.usage, next.at - start, Some(cpu), out)?;
-        for (label, count, from, to) in [
-            ("loaded", &mut loaded, &last.modules, &next.modules),
-            ("unloaded", &mut unloaded, &next.modules, &last.modules),
-        ] {
-            for module in to.iter().filter(|module| !from.contains(module)) {
-                *count += 1;
-                writeln!(
-                    out,
-                    "{:>9} {label:<8} {}",
-                    "",
-                    clean(&module.path.to_string_lossy())
-                )?;
-            }
+        if !group.wait_until(last + interval, cancel) {
+            break "Cancelled".to_owned();
         }
-        out.flush()?;
-        most_ram = most_ram.max(next.usage.ram);
-        last = next;
+        let now = Instant::now();
+        let totals = group.update(&mut events)?;
+        if group.members.is_empty() {
+            show_events(&mut events, out)?;
+            break if group.is_plural() {
+                "All processes have exited".to_owned()
+            } else {
+                format!("The process has exited{}", with_code(group.exit_code))
+            };
+        }
+        let cpu = percent(totals.cpu_time, now - last, cpus);
+        show(&totals, group.members.len(), now - start, Some(cpu), out)?;
+        show_events(&mut events, out)?;
+        cpu_time += totals.cpu_time;
+        most_ram = most_ram.max(totals.ram);
+        last = now;
         lines += 1;
     };
 
     writeln!(out, "\n{end} after {:.1} s.", start.elapsed().as_secs_f64())?;
+    let counts = &group.counts;
     if lines > 1 {
-        let used = last.usage.cpu_time.saturating_sub(first_cpu);
         writeln!(
             out,
-            "CPU {:.1}% on average, RAM up to {}, {loaded} modules loaded and {unloaded} unloaded.",
-            percent(used, last.at - start, cpus),
-            mebibytes(most_ram)
+            "CPU {:.1}% on average, RAM up to {}, {} modules loaded and {} unloaded.",
+            percent(cpu_time, last - start, cpus),
+            mebibytes(most_ram),
+            counts.loaded,
+            counts.unloaded
+        )?;
+    }
+    if group.is_plural() {
+        writeln!(
+            out,
+            "{} processes started and {} exited.",
+            counts.started - at_start,
+            counts.exited
         )?;
     }
     Ok(())
 }
 
-fn show(usage: &Usage, time: Duration, cpu: Option<f64>, out: &mut dyn Write) -> Result<()> {
+fn show(
+    totals: &Totals,
+    processes: usize,
+    time: Duration,
+    cpu: Option<f64>,
+    out: &mut dyn Write,
+) -> Result<()> {
     writeln!(
         out,
-        "{:>9} {:>7} {:>12} {:>12} {:>8} {:>8}",
+        "{:>9} {:>7} {:>12} {:>12} {processes:>9} {:>8} {:>8}",
         format!("{:.1} s", time.as_secs_f64()),
         cpu.map_or("-".into(), |cpu| format!("{cpu:.1}%")),
-        mebibytes(usage.ram),
-        mebibytes(usage.private),
-        usage.threads,
-        usage.handles
+        mebibytes(totals.ram),
+        mebibytes(Some(totals.private)),
+        totals.threads,
+        totals.handles
     )?;
     Ok(())
+}
+
+fn show_events(events: &mut Vec<String>, out: &mut dyn Write) -> Result<()> {
+    for event in events.drain(..) {
+        writeln!(out, "{:>9} {event}", "")?;
+    }
+    Ok(out.flush()?)
 }
 
 /// The share of all CPUs together, so 100% is the whole computer.
@@ -165,8 +363,16 @@ fn percent(used: Duration, elapsed: Duration, cpus: u32) -> f64 {
     (used.as_secs_f64() / available * 100.0).min(100.0)
 }
 
-fn mebibytes(bytes: u64) -> String {
-    format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20))
+fn mebibytes(bytes: Option<u64>) -> String {
+    bytes.map_or("-".into(), |bytes| {
+        format!("{:.1} MiB", bytes as f64 / f64::from(1 << 20))
+    })
+}
+
+fn with_code(code: Option<u32>) -> String {
+    code.map_or(String::new(), |code| {
+        format!(" with code {}", exit_code(code))
+    })
 }
 
 /// Windows ends programs with codes such as 0xc0000005 if they crash.

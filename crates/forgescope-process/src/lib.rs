@@ -6,7 +6,6 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::time::Duration;
 
 #[cfg(not(windows))]
 mod unsupported;
@@ -90,6 +89,7 @@ pub struct ProcessInfo {
     pub pid: u32,
     pub parent_pid: u32,
     pub name: String,
+    pub threads: u32,
     /// `None` if the OS does not reveal it.
     pub path: Option<PathBuf>,
     /// `None` if the OS does not reveal it.
@@ -182,13 +182,11 @@ impl Module {
 /// What a process uses at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Usage {
-    /// Of all threads together, since the process started.
-    pub cpu_time: Duration,
-    /// Bytes in the RAM. This includes libraries that other processes share.
-    pub ram: u64,
+    /// Bytes in the RAM that no other process uses, so that several processes
+    /// can be added up. `None` if this version of Windows does not tell.
+    pub ram: Option<u64>,
     /// Bytes that only this process can use, in the RAM or swapped out.
     pub private: u64,
-    pub threads: u32,
     /// Open files, windows, events and so on.
     pub handles: u32,
 }

@@ -39,14 +39,15 @@ enum Command {
         /// Only names that contain this text
         filter: Option<String>,
     },
-    /// Follow the CPU, memory, threads and libraries of a process
+    /// Follow the CPU, memory, threads and libraries of a program
     Monitor {
+        /// A pid for one process, or a name for all processes that have it
         target: String,
         /// Seconds between two lines
         #[arg(long, default_value = "1", value_name = "SECONDS", value_parser = monitor::parse_interval)]
         interval: Duration,
         /// Stop after this many lines. Without it, only Ctrl+C or the end of the
-        /// process stops it
+        /// program stops it
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
         count: Option<u32>,
     },
@@ -124,11 +125,7 @@ pub fn run(cli: Cli, out: &mut dyn Write, cancel: &AtomicBool) -> Result<()> {
             target,
             interval,
             count,
-        } => {
-            let process = open(&target)?;
-            let name = name_of(&process)?.unwrap_or_else(|| "a program".into());
-            monitor::monitor(&process, &name, interval, count, cancel, out)
-        }
+        } => monitor::monitor(&target, interval, count, cancel, out),
         Command::Modules { target } => modules(&open(&target)?, out),
         Command::Regions { target, at } => regions(&open(&target)?, at.as_deref(), out),
         Command::Read {

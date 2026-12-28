@@ -41,11 +41,11 @@ impl Process {
         match *self {}
     }
 
-    pub fn wait(&self, _timeout: Duration) -> bool {
+    pub fn exit_code(&self) -> Option<u32> {
         match *self {}
     }
 
-    pub fn exit_code(&self) -> Option<u32> {
+    pub fn cpu_time(&self) -> Result<Duration> {
         match *self {}
     }
 
@@ -62,6 +62,14 @@ impl Process {
     }
 
     pub fn module_at(&self, _address: u64) -> Option<Module> {
+        match *self {}
+    }
+
+    pub fn module(&self, _base: u64) -> Option<Module> {
+        match *self {}
+    }
+
+    pub fn module_bases(&self) -> Result<Vec<u64>> {
         match *self {}
     }
 

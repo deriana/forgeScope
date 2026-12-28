@@ -59,7 +59,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-015 | Inspect processes on Linux | Should | Planned |
 | PR-016 | Follow the CPU time, memory, threads and handles of a process | Must | Done |
 | PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Done |
-| PR-018 | Follow a program that consists of several processes, such as a browser | Should | Planned, stage 1 |
+| PR-018 | Follow a program that consists of several processes, such as a browser | Should | Done, for processes with the same name |
 | PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
 | PR-020 | Report the files that a process opens | Should | Planned, stage 2 |
 | PR-021 | Report the network connections of a process | Should | Planned, stage 2 |

@@ -15,19 +15,21 @@ It only reads: it never writes to the memory of another process.
 
 ### What is it doing?
 
-`console
-> forgescope monitor explorer.exe
-Monitoring explorer.exe, process 6004, with 286 modules loaded. Ctrl+C stops.
+```console
+> forgescope monitor chrome.exe
+Monitoring chrome.exe, 32 processes. Ctrl+C stops.
 
-     TIME     CPU          RAM      PRIVATE  THREADS  HANDLES
-    0.0 s       -    245.8 MiB    128.5 MiB       79     3820
-    1.0 s    0.6%    245.8 MiB    128.6 MiB       80     3827
-    2.0 s    0.5%    246.1 MiB    128.6 MiB       80     3828
-          loaded   C:\Windows\System32\Windows.System.Launcher.dll
-`
+     TIME     CPU          RAM      PRIVATE PROCESSES  THREADS  HANDLES
+    0.0 s       -   2813.6 MiB   5673.5 MiB        32      762    17669
+    ...
+    4.0 s    5.3%   2816.2 MiB   5675.9 MiB        32      762    16966
+    5.0 s    7.3%   2724.5 MiB   5654.0 MiB        31      737    16919
+          exited   process 29804 with code 0
+```
 
-100% CPU is the whole computer. RAM includes libraries that other processes share, and
-PRIVATE is what only this process can use.
+It also reports processes that start, and libraries that are loaded or unloaded. 100% CPU is
+the whole computer. RAM is what no other program shares, as in the Task Manager, and PRIVATE
+also counts what was swapped out.
 
 ### Who changes this value?
 
@@ -68,7 +70,7 @@ Function game::hit of game.exe, 12 instructions
 | Command | What it does |
 |---|---|
 | `forgescope ps [filter]` | List processes |
-| `forgescope monitor <process>` | Follow CPU, memory, threads and libraries |
+| `forgescope monitor <program>` | Follow CPU, memory, threads and libraries |
 | `forgescope modules <process>` | List loaded programs and libraries |
 | `forgescope regions <process> [--at <address>]` | List memory regions |
 | `forgescope read <process> <address> [length]` | Show bytes in memory |
@@ -76,7 +78,8 @@ Function game::hit of game.exe, 12 instructions
 | `forgescope code <process> <address>` | Show the machine code around an address |
 | `forgescope binary <file>` | Inspect a PE or ELF file |
 
-A process is a pid or an exact name. An address is `0x1f0010` or `game.exe+0x18a4`.
+A process is a pid or an exact name. For `monitor`, a name stands for all processes that have
+it, now or later. An address is `0x1f0010` or `game.exe+0x18a4`.
 `monitor --interval 0.5` asks more often than once a second, and `--count 10` stops after ten
 lines. `watch --access any` also reports reads, and `--size` watches 1, 2, 4 or 8 bytes.
 `watch --export findings.json` saves the result for other programs, in a
@@ -109,8 +112,8 @@ Tested means that the tests pass on Windows 11 build 26300.
 
 - **Monitoring is harmless** to the program and can be ended at any time. What starts and ends
   between two lines is missed.
-- **One process at a time.** Browsers and similar programs consist of many. Choose one by its
-  pid.
+- **A program can use processes with other names,** for example for a built-in browser.
+  `monitor` does not add them. `forgescope ps` shows the parent of each process.
 - **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
   notice it, and some refuse to run then.
 - **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If

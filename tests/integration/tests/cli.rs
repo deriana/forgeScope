@@ -334,7 +334,7 @@ fn monitoring_shows_changes() {
     let lines: Vec<Vec<&str>> = output
         .lines()
         .map(|line| line.split_whitespace().collect::<Vec<_>>())
-        .filter(|line| line.get(1) == Some(&"s") && line.len() == 9)
+        .filter(|line| line.get(1) == Some(&"s") && line.len() == 10)
         .collect();
     assert_eq!(lines.len(), 15, "{output}");
     assert_eq!(lines[0][2], "-", "nothing to compare with yet");
@@ -350,6 +350,77 @@ fn monitoring_shows_changes() {
         assert_eq!(libraries.iter().filter(expected).count(), 1, "{output}");
     }
     assert!(output.contains("Stopped after "), "{output}");
+}
+
+/// Other tests use the fixture too, so this one needs a name of its own.
+fn renamed(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fs::copy(env!("CARGO_BIN_EXE_forgescope-fixture"), &path).unwrap();
+    path
+}
+
+#[test]
+fn all_processes_with_a_name_are_monitored_together() {
+    let program = renamed("forgescope-group.exe");
+    let [mut first, mut second] = [0; 2].map(|_| Fixture::start_file(&program));
+    let leaving = second.pid();
+    first.send("allocate");
+    first.answer();
+    let (output, arriving) = std::thread::scope(|scope| {
+        let changes = scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let mut third = Fixture::start_file(&program);
+            second.send("exit");
+            third.send("allocate");
+            third.answer();
+            third
+        });
+        // The case of the name does not matter.
+        let args = ["monitor", "ForgeScope-Group.exe", "--interval", "0.1"];
+        let output = execute(&[&args[..], &["--count", "15"]].concat(), None).unwrap();
+        (output, changes.join().unwrap().pid())
+    });
+    assert!(output.contains(", 2 processes. Ctrl+C stops."), "{output}");
+    assert!(
+        output.contains(&format!("started  process {arriving}\n")),
+        "{output}"
+    );
+    let exited = format!("exited   process {leaving} with code 0\n");
+    assert!(output.contains(&exited), "{output}");
+    assert!(
+        output.contains("1 processes started and 1 exited."),
+        "{output}"
+    );
+
+    let rows: Vec<Vec<&str>> = output
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|line| line.get(1) == Some(&"s") && line.len() == 10)
+        .collect();
+    let ram = |row: &Vec<&str>| row[3].parse::<f64>().unwrap();
+    assert_eq!([rows[0][7], rows[14][7]], ["2", "2"], "{output}");
+    // The memory of the first and the third one is added up.
+    assert!((64.0..100.0).contains(&ram(&rows[0])), "{output}");
+    assert!((128.0..200.0).contains(&ram(&rows[14])), "{output}");
+}
+
+#[test]
+fn monitoring_ends_when_nothing_is_left() {
+    let program = renamed("forgescope-leaving.exe");
+    let mut fixtures = [0; 2].map(|_| Fixture::start_file(&program));
+    let output = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fixtures.iter_mut().for_each(|fixture| fixture.send("exit"));
+        });
+        let args = ["monitor", "forgescope-leaving.exe", "--interval", "3600"];
+        execute(&args, None).unwrap()
+    });
+    assert_eq!(output.matches("exited   process ").count(), 2, "{output}");
+    assert!(
+        output.contains("All processes have exited after"),
+        "{output}"
+    );
 }
 
 #[test]
@@ -393,6 +464,8 @@ fn mistakes_are_explained() {
     assert!(error(&["read", &pid, "0x10"]).contains("cannot be read"));
     assert!(error(&["watch", &pid, "0x1001"]).contains("multiple of 4"));
     assert!(error(&["watch", &pid, "0x1000", "--count", "0"]).contains("--count"));
+    assert!(error(&["monitor", "no such program"]).contains("no process named"));
+    assert!(error(&["monitor", "4"]).contains("permission denied"));
     assert!(error(&["monitor", &pid, "--interval", "0"]).contains("0.1 to 3600"));
     let heap = format!("0x{:x}", fixture.health);
     assert!(error(&["code", &pid, &heap]).contains("not in the code"));

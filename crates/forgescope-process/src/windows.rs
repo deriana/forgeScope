@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, FILETIME, HMODULE, INVALID_HANDLE_VALUE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -18,7 +19,8 @@ use windows_sys::Win32::System::Memory::{
     PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY, VirtualQueryEx,
 };
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetModuleFileNameExW, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    K32EnumProcessModulesEx, K32GetModuleFileNameExW, K32GetProcessMemoryInfo, LIST_MODULES_ALL,
+    PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows_sys::Win32::System::SystemInformation::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_ARMNT,
@@ -49,6 +51,7 @@ pub fn list() -> Result<Vec<ProcessInfo>> {
             pid,
             parent_pid: entry.th32ParentProcessID,
             name: from_wide(&entry.szExeFile),
+            threads: entry.cntThreads,
             path: handle.as_ref().and_then(image_path),
             architecture: handle.as_ref().and_then(architecture),
         }
@@ -132,16 +135,8 @@ impl Process {
     }
 
     pub fn has_exited(&self) -> bool {
-        self.wait(Duration::ZERO)
-    }
-
-    /// Waits for the process to exit. Returns `false` if it is still running
-    /// after `timeout`, which can be 49 days at most.
-    pub fn wait(&self, timeout: Duration) -> bool {
-        // The largest number would mean to wait forever.
-        let millis = timeout.as_millis().min(u128::from(u32::MAX - 1)) as u32;
         // SAFETY: the handle is open and allows synchronisation.
-        unsafe { WaitForSingleObject(self.handle.as_raw_handle(), millis) == WAIT_OBJECT_0 }
+        unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) == WAIT_OBJECT_0 }
     }
 
     /// `None` while the process is running.
@@ -153,53 +148,54 @@ impl Process {
         (found && self.has_exited()).then_some(code)
     }
 
-    pub fn usage(&self) -> Result<Usage> {
-        let failed = |error| {
-            if self.has_exited() {
-                Error::ProcessExited(self.pid)
-            } else {
-                Error::os("measure what the process uses", error)
-            }
-        };
-        let handle = self.handle.as_raw_handle();
+    /// The time that all threads together have used a CPU since the start of
+    /// the process. This is still known after its end.
+    pub fn cpu_time(&self) -> Result<Duration> {
         let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
         // SAFETY: the handle is open and all four times are writable.
-        if unsafe { GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user) }
-            == 0
-        {
-            return Err(failed(io::Error::last_os_error()));
-        }
-        let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
-        // SAFETY: the handle is open and `memory` is writable with the given
-        // size, which tells Windows that it is the extended structure.
-        if unsafe {
-            K32GetProcessMemoryInfo(
-                handle,
-                (&raw mut memory).cast(),
-                size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        let found = unsafe {
+            GetProcessTimes(
+                self.handle.as_raw_handle(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
             )
-        } == 0
-        {
-            return Err(failed(io::Error::last_os_error()));
+        };
+        if found == 0 {
+            return Err(Error::os("measure CPU time", io::Error::last_os_error()));
         }
+        Ok(duration(kernel) + duration(user))
+    }
+
+    pub fn usage(&self) -> Result<Usage> {
+        let handle = self.handle.as_raw_handle();
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let counters = (&raw mut memory).cast();
         let mut handles = 0;
+        // SAFETY: the handle is open and `memory` is writable with the given
+        // sizes. Older versions of Windows only know the smaller structure,
+        // which starts with the same fields.
+        let (extended, found) = unsafe {
+            let size = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+            let extended = K32GetProcessMemoryInfo(handle, counters, size) != 0;
+            let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            let found = extended || K32GetProcessMemoryInfo(handle, counters, size) != 0;
+            (extended, found)
+        };
         // SAFETY: the handle is open and `handles` is writable.
-        if unsafe { GetProcessHandleCount(handle, &mut handles) } == 0 {
-            return Err(failed(io::Error::last_os_error()));
+        let found = found && unsafe { GetProcessHandleCount(handle, &mut handles) } != 0;
+        let error = io::Error::last_os_error();
+        // The calls can also succeed after the end, but with useless numbers.
+        if self.has_exited() {
+            return Err(Error::ProcessExited(self.pid));
         }
-        // Only the list of all processes knows the number of threads. The other
-        // calls also succeed after the end, but then it is not listed anymore.
-        let threads = snapshot()?
-            .iter()
-            .find(|entry| entry.th32ProcessID == self.pid)
-            .map(|entry| entry.cntThreads)
-            .filter(|_| !self.has_exited())
-            .ok_or(Error::ProcessExited(self.pid))?;
+        if !found {
+            return Err(Error::os("measure what the process uses", error));
+        }
         Ok(Usage {
-            cpu_time: duration(kernel) + duration(user),
-            ram: memory.WorkingSetSize as u64,
+            ram: extended.then_some(memory.PrivateWorkingSetSize as u64),
             private: memory.PrivateUsage as u64,
-            threads,
             handles,
         })
     }
@@ -293,7 +289,43 @@ impl Process {
             .collect())
     }
 
-    fn module(&self, base: u64) -> Option<Module> {
+    /// The bases of the modules that the program itself knows about. This is
+    /// much faster than `modules`, but fails while the list is changing.
+    pub fn module_bases(&self) -> Result<Vec<u64>> {
+        let mut bases: Vec<HMODULE> = vec![std::ptr::null_mut(); 256];
+        loop {
+            let size = size_of_val(&bases[..]) as u32;
+            let mut needed = 0;
+            // SAFETY: the handle is open, and `bases` is writable for its size.
+            let found = unsafe {
+                K32EnumProcessModulesEx(
+                    self.handle.as_raw_handle(),
+                    bases.as_mut_ptr(),
+                    size,
+                    &mut needed,
+                    LIST_MODULES_ALL,
+                )
+            };
+            if found == 0 {
+                let error = io::Error::last_os_error();
+                return Err(if self.has_exited() {
+                    Error::ProcessExited(self.pid)
+                } else {
+                    Error::os("list modules", error)
+                });
+            }
+            let count = needed as usize / size_of::<HMODULE>();
+            if needed <= size {
+                bases.truncate(count);
+                return Ok(bases.into_iter().map(|base| base as u64).collect());
+            }
+            // It can grow again before the next try.
+            bases.resize(count + 64, std::ptr::null_mut());
+        }
+    }
+
+    /// The module that is loaded at `base`.
+    pub fn module(&self, base: u64) -> Option<Module> {
         let mut path = vec![0u16; 32_768];
         // SAFETY: the handle is open and `path` is writable for its length. The
         // base is only looked up in the target.

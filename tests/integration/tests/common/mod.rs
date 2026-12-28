@@ -2,6 +2,7 @@
 #![allow(dead_code)] // not every test file uses everything
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,12 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_forgescope-fixture"))
+        Self::start_file(Path::new(env!("CARGO_BIN_EXE_forgescope-fixture")))
+    }
+
+    /// Starts a copy, which has a name of its own.
+    pub fn start_file(program: &Path) -> Self {
+        let mut child = Command::new(program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
