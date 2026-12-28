@@ -1,0 +1,208 @@
+//! Uses the window like a person does, by what it shows, but without opening it.
+//! The followed program is the one that runs the tests.
+
+use std::net::UdpSocket;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
+
+use crate::app::{App, MOST_EVENTS, State};
+use crate::view;
+
+struct Window {
+    app: App,
+    context: Context,
+    /// What is shown, and where.
+    texts: Vec<(String, Rect)>,
+}
+
+fn collect(shape: &Shape, texts: &mut Vec<(String, Rect)>) {
+    match shape {
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, texts)),
+        Shape::Text(text) => texts.push((
+            text.galley.text().to_owned(),
+            text.galley.rect.translate(text.pos.to_vec2()),
+        )),
+        _ => {}
+    }
+}
+
+impl Window {
+    fn open() -> Self {
+        Self {
+            app: App::new(Arc::new(|| {}), Duration::from_millis(50)),
+            context: Context::default(),
+            texts: Vec::new(),
+        }
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980.0, 680.0))),
+            events,
+            ..RawInput::default()
+        };
+        let app = &mut self.app;
+        let output = self.context.run(input, |context| view::draw(app, context));
+        self.texts.clear();
+        for shape in &output.shapes {
+            collect(&shape.shape, &mut self.texts);
+        }
+    }
+
+    fn find(&self, text: &str) -> Option<Pos2> {
+        let mut texts = self.texts.iter();
+        let found = texts.find(|(shown, _)| shown.contains(text));
+        found.map(|(_, place)| place.center())
+    }
+
+    /// Waits until the window shows a text.
+    fn see(&mut self, text: &str) -> Pos2 {
+        let started = Instant::now();
+        loop {
+            // The layout needs a second frame to settle.
+            self.frame(Vec::new());
+            self.frame(Vec::new());
+            if let Some(place) = self.find(text) {
+                return place;
+            }
+            let shown = &self.texts;
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "`{text}` is missing in {shown:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn click(&mut self, text: &str) {
+        let place = self.see(text);
+        self.frame(vec![Event::PointerMoved(place)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos: place,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    fn type_in(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.into())]);
+    }
+
+    /// Chooses the program that runs the tests.
+    fn follow_self(&mut self) {
+        let name = own_name();
+        self.click("Search");
+        // Without the end, so that only the list has the whole name.
+        self.type_in(name.strip_suffix(".exe").unwrap());
+        self.click(&name);
+        self.see("Following for");
+    }
+}
+
+fn own_name() -> String {
+    let path = std::env::current_exe().unwrap();
+    path.file_name().unwrap().to_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_program_is_followed_after_a_click() {
+    let mut window = Window::open();
+    window.see("Choose one on the left");
+    window.follow_self();
+    window.see(" MiB");
+    window.see("Nothing so far");
+
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    window.see(&format!("opened   UDP on {address}"));
+    drop(socket);
+    window.see(&format!("closed   UDP on {address}"));
+
+    window.click("Only with this text");
+    window.type_in("no such text");
+    window.see("Nothing with this text.");
+    assert!(window.find("UDP on").is_none());
+}
+
+#[test]
+fn what_is_followed_can_be_changed_meanwhile() {
+    let mut window = Window::open();
+    window.follow_self();
+    window.click("Connections");
+    window.click("Files");
+    // The thread takes this over before its next step.
+    let samples = |window: &Window| window.app.session.as_ref().unwrap().samples.len();
+    let before = samples(&window);
+    while samples(&window) < before + 3 {
+        window.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let _socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let path = std::env::temp_dir().join(format!("forgescope-{}.txt", std::process::id()));
+    let file = std::fs::File::create(&path).unwrap();
+    window.see("opened   write");
+    assert!(window.find("UDP on").is_none());
+    drop(file);
+    window.see("closed   write");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn results_stay_after_stopping() {
+    let mut window = Window::open();
+    window.follow_self();
+    window.see(" MiB");
+    window.click("Stop");
+    window.see("Stopped after");
+    window.see(" MiB");
+    let session = window.app.session.as_ref().unwrap();
+    let samples = session.samples.len();
+    std::thread::sleep(Duration::from_millis(200));
+    window.frame(Vec::new());
+    let session = window.app.session.as_ref().unwrap();
+    assert_eq!(session.samples.len(), samples);
+    window.click("Follow again");
+    window.see("Following for");
+}
+
+#[test]
+fn problems_are_explained() {
+    let mut window = Window::open();
+    window.click("Search");
+    window.type_in("no such program");
+    window.see("No running program has this name.");
+
+    // It can end between the list and the click.
+    window.app.open("no such program.exe");
+    window.see("there is no process named no such program.exe");
+    assert!(matches!(
+        window.app.session.as_ref().unwrap().state,
+        State::Failed(_)
+    ));
+    // Windows does not allow to look into this one.
+    window.app.open("System");
+    window.see("permission denied");
+}
+
+#[test]
+fn many_events_do_not_fill_the_memory() {
+    let mut window = Window::open();
+    window.follow_self();
+    let session = window.app.session.as_mut().unwrap();
+    session.stop();
+    let line = |number: usize| crate::app::Line {
+        time: number as f64,
+        text: format!("line {number}"),
+    };
+    session.events.extend((0..MOST_EVENTS).map(line));
+    // Only what is visible is drawn.
+    window.see(&format!("line {}", MOST_EVENTS - 1));
+    assert!(window.find("line 1 ").is_none());
+    assert!(window.texts.len() < 200, "{}", window.texts.len());
+}

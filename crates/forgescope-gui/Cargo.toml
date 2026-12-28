@@ -1,0 +1,20 @@
+[package]
+name = "forgescope-gui"
+description = "Window of ForgeScope, to follow what a program is doing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "forgescope-gui"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+forgescope-monitor.workspace = true
+forgescope-process.workspace = true
+
+[lints]
+workspace = true

@@ -13,6 +13,12 @@ It only reads: it never writes to the memory of another process.
 
 ## See it work
 
+### In a window
+
+`forgescope-gui` shows a list of the running programs. Choose one to see its CPU and RAM over
+time, and the processes, libraries, connections and files that come and go. With a name, as in
+`forgescope-gui chat.exe`, it starts right away. Everything else needs the command line.
+
 ### What is it doing?
 
 ```console
@@ -119,7 +125,7 @@ ForgeScope does not search for values. To find the address in the first place, u
 You need [Rust](https://rustup.rs) 1.88 or newer.
 
 ```sh
-cargo build --release     # target/release/forgescope
+cargo build --release     # target/release/forgescope and forgescope-gui
 cargo test --workspace
 ```
 
@@ -130,6 +136,7 @@ cargo test --workspace
 | Inspect PE and ELF files | Tested | Expected to work, not tested yet |
 | Processes, regions, memory | Tested | Not yet |
 | Monitor a program, its connections and files | Tested | Not yet |
+| Window | Tested without opening it, and looked at on one computer | Not yet |
 | Watch an address | Tested, for 64-bit programs | Not yet |
 
 Tested means that the tests pass on Windows 11 build 26300.
@@ -144,6 +151,8 @@ Tested means that the tests pass on Windows 11 build 26300.
   `monitor` does not add them. `forgescope ps` shows the parent of each process.
 - **Connections are shown by address,** not by name, as looking up a name would use the network.
   For UDP, Windows does not tell the other side. Browsers use UDP for many websites.
+- **Games with anti-cheat can object** to any program that looks at them, even if it changes
+  nothing. Do not use `watch` or `files` on them, and avoid the rest if your account matters.
 - **Watching attaches a debugger.** Windows allows one debugger per process. Programs can
   notice it, and some refuse to run then.
 - **Do not kill ForgeScope while it is watching.** Ctrl+C removes the watchpoint first. If

@@ -63,7 +63,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-019 | Export what was followed in a versioned format | Should | Done |
 | PR-020 | Report the files that a process opens | Should | Done, for files that stay open for a while |
 | PR-021 | Report the network connections of a process | Should | Done, without the other side of UDP |
-| PR-022 | Show all of this in a window | Could | Planned, stage 3 |
+| PR-022 | Follow a program in a window | Could | Done, without saving |
 | PR-023 | Report every file, however short it is open, with administrator rights | Could | Planned |
 
 ## Stages
@@ -74,7 +74,8 @@ who debug their own programs may find it useful too, which is an assumption.
    [decision 0005](adr/0005-connections-from-the-tables-of-windows.md). Open files
    come from the handles of the program. See
    [decision 0006](adr/0006-open-files-from-handles.md).
-3. **A window**, once the first two are stable. It uses the same crates as the command line.
+3. **A window** for following a program. It uses the same crates as the command line. See
+   [decision 0007](adr/0007-a-window-with-egui.md).
 
 PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
 run yet.
@@ -107,4 +108,3 @@ run yet.
 - Linux has no exception table with this exact layout. Can `.eh_frame` replace it?
 - Event Tracing for Windows (ETW) only reports files to administrators. How is that explained to
   the user without raising privileges silently?
-- Does the window use Tauri, as the first draft suggested, or something smaller?
