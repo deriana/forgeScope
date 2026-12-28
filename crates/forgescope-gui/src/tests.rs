@@ -2,12 +2,14 @@
 //! The followed program is the one that runs the tests.
 
 use std::fs;
-use std::net::UdpSocket;
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
+use eframe::egui::{
+    Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2, vec2,
+};
 
 use serde_json::Value;
 
@@ -17,6 +19,7 @@ use crate::view;
 struct Window {
     app: App,
     context: Context,
+    size: Vec2,
     /// What is shown, and where.
     texts: Vec<(String, Rect)>,
 }
@@ -41,13 +44,14 @@ impl Window {
         Self {
             app: App::new(Arc::new(|| {}), Duration::from_millis(50), folder),
             context: Context::default(),
+            size: vec2(980.0, 680.0),
             texts: Vec::new(),
         }
     }
 
     fn frame(&mut self, events: Vec<Event>) {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980.0, 680.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..RawInput::default()
         };
@@ -101,8 +105,13 @@ impl Window {
         self.frame(vec![Event::Text(text.into())]);
     }
 
-    /// Chooses the program that runs the tests.
+    /// Chooses the program that runs the tests, and shows its events.
     fn follow_self(&mut self) {
+        self.choose_self();
+        self.click("Events");
+    }
+
+    fn choose_self(&mut self) {
         let name = own_name();
         self.click("Search");
         // Without the end, so that only the list has the whole name.
@@ -159,6 +168,64 @@ fn what_is_followed_can_be_changed_meanwhile() {
     drop(file);
     window.see("closed   write");
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn the_map_shows_what_is_open() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = listener.local_addr().unwrap();
+    // This is there before the program is followed.
+    let client = TcpStream::connect(server).unwrap();
+    let mut window = Window::open();
+    window.choose_self();
+    window.see("1 process");
+    window.see("Waiting");
+    window.see("Not followed. Tick Files above.");
+
+    window.click("This computer");
+    window.see("Connections between programs");
+    let from = client.local_addr().unwrap();
+    let connection = format!("TCP to {server} from {from}");
+    window.see(&format!("open            {connection}"));
+    drop(client);
+    window.see(&connection);
+    let started = Instant::now();
+    let is_closed = |window: &Window| {
+        let mut texts = window.texts.iter();
+        texts.any(|(text, _)| text.starts_with("closed") && text.contains(&connection))
+    };
+    while !is_closed(&window) {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        window.frame(Vec::new());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    window.click("Close");
+    window.frame(Vec::new());
+    assert!(window.find("Connections between programs").is_none());
+
+    let folder = std::env::current_exe().unwrap();
+    let path = folder.with_file_name(format!("map {}.txt", std::process::id()));
+    let file = fs::File::create(&path).unwrap();
+    window.click("Files");
+    window.click("Program folder");
+    window.see(&path.display().to_string());
+    drop(file);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_small_window_has_room_for_the_map() {
+    let mut window = Window::open();
+    window.size = vec2(640.0, 440.0);
+    let _socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    window.choose_self();
+    window.click("UDP");
+    window.see("Windows does not tell who is on the other side.");
+    let screen = Rect::from_min_size(Pos2::ZERO, window.size);
+    for text in ["1 process", "UDP on"] {
+        let place = window.see(text);
+        assert!(screen.contains(place), "{text} at {place:?}");
+    }
 }
 
 #[test]

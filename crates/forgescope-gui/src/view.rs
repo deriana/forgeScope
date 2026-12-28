@@ -4,13 +4,13 @@ use std::path::Path;
 use std::process::Command;
 
 use eframe::egui::{
-    Button, CentralPanel, Context, Label, RichText, ScrollArea, SidePanel, TextEdit, TextStyle,
-    TextWrapMode, Ui,
+    Button, CentralPanel, Color32, Context, Label, Pos2, Rect, RichText, ScrollArea, Sense,
+    SidePanel, TextEdit, TextStyle, TextWrapMode, Ui, pos2, vec2,
 };
 use forgescope_monitor::mebibytes;
 
-use crate::app::{App, Line, MOST_EVENTS, Saving, Session, State};
-use crate::graph;
+use crate::app::{App, Line, MOST_EVENTS, Saving, Session, State, Tab};
+use crate::{graph, map};
 
 /// What the user wants to do. It is done after drawing.
 enum Action {
@@ -97,10 +97,17 @@ fn programs(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
                     1 => program.name.clone(),
                     count => format!("{} ({count})", program.name),
                 };
-                let row = ui.selectable_label(is_current, text);
-                if row.clicked() {
-                    *action = Some(Action::Open(program.name.clone()));
-                }
+                ui.horizontal(|ui| {
+                    let (place, icon) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+                    let path = program.path.as_deref();
+                    if let Some(texture) = path.and_then(|path| app.icons.get(ui.ctx(), path)) {
+                        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                        ui.painter().image(texture, place, whole, Color32::WHITE);
+                    }
+                    if ui.selectable_label(is_current, text).clicked() || icon.clicked() {
+                        *action = Some(Action::Open(program.name.clone()));
+                    }
+                });
             }
         });
 }
@@ -138,7 +145,11 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
     ui.add_space(8.0);
 
     ui.horizontal(|ui| {
-        ui.strong("What happened");
+        ui.selectable_value(&mut app.tab, Tab::Map, "Map")
+            .on_hover_text("What is open right now.");
+        ui.selectable_value(&mut app.tab, Tab::Events, "Events")
+            .on_hover_text("What happened, one after the other.");
+        ui.separator();
         // The file says at its beginning what it contains.
         let is_free = !matches!(session.saving, Saving::Soon | Saving::Running(_));
         ui.add_enabled_ui(is_free, |ui| {
@@ -149,13 +160,38 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
                 .on_hover_text("Files that are only open for a moment are mostly missed.")
                 .on_disabled_hover_text(fixed);
         });
-        ui.add(
-            TextEdit::singleline(&mut app.filter)
-                .hint_text("Only with this text, such as .db")
-                .desired_width(f32::INFINITY),
-        );
+        if app.tab == Tab::Events {
+            ui.add(
+                TextEdit::singleline(&mut app.filter)
+                    .hint_text("Only with this text, such as .db")
+                    .desired_width(f32::INFINITY),
+            );
+        }
     });
-    events(session, &app.filter, ui);
+    if app.tab == Tab::Events {
+        events(session, &app.filter, ui);
+        return;
+    }
+    let sample = session.samples.back();
+    let is_over = matches!(session.state, State::Ended(_));
+    let middle = map::Middle {
+        name: &session.name,
+        processes: sample.map_or(0, |(_, s)| if is_over { 0 } else { s.processes }),
+        icon: session
+            .path
+            .as_deref()
+            .and_then(|path| app.icons.get(ui.ctx(), path)),
+    };
+    let now = sample.map_or(0.0, |(time, _)| *time);
+    let details = app
+        .selected
+        .and_then(|kind| Some((kind, session.groups.get(kind)?)));
+    let share = if details.is_some() { 0.6 } else { 1.0 };
+    let height = ui.available_height() * share;
+    map::draw(ui, &middle, &session.groups, now, &mut app.selected, height);
+    if let Some((kind, group)) = details {
+        map::details(ui, kind, group, session.plural, &mut app.selected);
+    }
 }
 
 /// The button for recordings, and what became of the last one.

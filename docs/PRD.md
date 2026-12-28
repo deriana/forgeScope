@@ -66,6 +66,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-022 | Follow a program in a window, and record it | Could | Done |
 | PR-023 | Report every file, however short it is open, with administrator rights | Could | Planned |
 | PR-024 | Show who owns the address of the other side | Should | Done, for well-known companies |
+| PR-025 | Show the open files and connections of a program as a map | Could | Done |
 
 ## Stages
 

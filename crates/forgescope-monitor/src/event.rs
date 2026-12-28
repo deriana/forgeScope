@@ -40,9 +40,9 @@ pub enum Change {
 
 #[derive(Debug, Serialize)]
 pub struct FileUse {
-    path: String,
-    read: bool,
-    write: bool,
+    pub path: String,
+    pub read: bool,
+    pub write: bool,
 }
 
 impl Event {

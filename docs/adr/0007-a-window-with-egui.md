@@ -29,6 +29,12 @@ egui, in a program of its own called `forgescope-gui`.
 - The graphs show the last five minutes, and the last 10,000 events are kept. A recording has no
   such limit. It has the format of `monitor --export` and always gets a new file in the documents
   folder, so that no dialog and no further package is needed.
+- The map shows groups instead of single files and connections, as a browser has hundreds of them:
+  the owners of addresses from [decision 0008](0008-owners-of-addresses-from-a-list.md), and
+  folders by their purpose. A group stays after everything in it is closed, so that short
+  connections are not overlooked.
+- Programs have their own icon, which comes from their file. Companies only get their first letter,
+  as their logos are not ours to use.
 - What is followed cannot be changed while recording, because the file says it at its beginning.
 - The tests find texts in what is drawn and click on them, without opening a window.
 

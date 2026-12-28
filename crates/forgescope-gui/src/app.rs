@@ -8,9 +8,11 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use forgescope_monitor::{Change, Follow, Monitor, Result, Sample, Step, clean, with_code};
+use forgescope_monitor::{Change, Follow, Monitor, Open, Result, Sample, Step, clean, with_code};
 use forgescope_process::list;
 
+use crate::groups::{Folders, Groups, Kind};
+use crate::icon::Icons;
 use crate::recording::Recording;
 
 /// How long the graphs reach back, in seconds.
@@ -33,6 +35,15 @@ pub type Repaint = Arc<dyn Fn() + Send + Sync>;
 pub struct Program {
     pub name: String,
     pub processes: usize,
+    /// Of one of the processes, if Windows tells.
+    pub path: Option<PathBuf>,
+}
+
+/// How to show what happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Map,
+    Events,
 }
 
 pub struct App {
@@ -45,7 +56,11 @@ pub struct App {
     pub follow: Follow,
     /// Only events with this text are shown.
     pub filter: String,
+    pub tab: Tab,
+    /// The group of the map whose members are shown.
+    pub selected: Option<Kind>,
     pub session: Option<Session>,
+    pub icons: Icons,
     /// For recordings.
     pub folder: PathBuf,
     interval: Duration,
@@ -66,7 +81,10 @@ impl App {
                 files: false,
             },
             filter: String::new(),
+            tab: Tab::Map,
+            selected: None,
             session: None,
+            icons: Icons::new(Arc::clone(&repaint)),
             folder,
             interval,
             repaint,
@@ -104,6 +122,7 @@ impl App {
     /// Ends the current session, if any.
     pub fn open(&mut self, name: &str) {
         self.filter.clear();
+        self.selected = None;
         self.session = Some(Session::start(
             name,
             self.follow,
@@ -132,10 +151,13 @@ fn programs() -> forgescope_process::Result<Vec<Program>> {
     // The first one only stands for the time when nothing runs.
     for process in list()?.iter().filter(|process| process.pid != 0) {
         let name = clean(&process.name);
-        let program = found
-            .entry(name.to_lowercase())
-            .or_insert(Program { name, processes: 0 });
+        let program = found.entry(name.to_lowercase()).or_insert_with(|| Program {
+            name,
+            processes: 0,
+            path: None,
+        });
         program.processes += 1;
+        program.path = program.path.take().or_else(|| process.path.clone());
     }
     Ok(found.into_values().collect())
 }
@@ -171,13 +193,17 @@ pub struct Line {
 /// Follows one program, in a thread of its own.
 pub struct Session {
     pub name: String,
+    /// Of the program, once it is known.
+    pub path: Option<PathBuf>,
     pub state: State,
     /// With the time in seconds, for as long as the graphs reach back.
     pub samples: VecDeque<(f64, Sample)>,
     pub events: VecDeque<Line>,
+    pub groups: Groups,
+    folders: Folders,
     pub saving: Saving,
     /// Whether there was more than one process. Then events name theirs.
-    plural: bool,
+    pub plural: bool,
     control: Arc<Control>,
     messages: Receiver<Message>,
     worker: Option<JoinHandle<()>>,
@@ -207,8 +233,9 @@ impl Control {
 }
 
 enum Message {
+    Path(PathBuf),
     Saving(Saving),
-    Step(Step),
+    Step(Step, Open),
     Ended(Option<u32>),
     Failed(String),
 }
@@ -241,9 +268,12 @@ impl Session {
         });
         Self {
             name: name.to_owned(),
+            path: None,
             state: State::Starting,
             samples: VecDeque::new(),
             events: VecDeque::new(),
+            groups: Groups::default(),
+            folders: Folders::default(),
             saving: Saving::No,
             plural: false,
             control,
@@ -275,7 +305,11 @@ impl Session {
                 Err(TryRecvError::Empty) => return,
                 // The user has stopped and does not expect anything new.
                 Ok(_) if !self.is_active() => {}
-                Ok(Message::Step(step)) => self.add(step),
+                Ok(Message::Path(path)) => {
+                    self.folders = Folders::new(Some(&path));
+                    self.path = Some(path);
+                }
+                Ok(Message::Step(step, open)) => self.add(step, open),
                 Ok(Message::Ended(code)) => {
                     self.state = State::Ended(if self.plural {
                         "All processes have exited".into()
@@ -297,7 +331,8 @@ impl Session {
             }
         }
     }
-    fn add(&mut self, step: Step) {
+
+    fn add(&mut self, step: Step, open: Open) {
         self.state = State::Running;
         let time = step.time.as_secs_f64();
         let mut events = step.events.iter();
@@ -310,6 +345,7 @@ impl Session {
         while self.samples.get(1).is_some_and(|(at, _)| *at < time - SPAN) {
             self.samples.pop_front();
         }
+        self.groups.update(time, open, &self.folders);
         self.events.extend(step.events.iter().map(|event| Line {
             time,
             text: event.describe(self.plural),
@@ -333,6 +369,9 @@ fn work(
     send: &impl Fn(Message),
 ) -> Result<()> {
     let (mut monitor, mut step) = Monitor::start(target, control.follow())?;
+    if let Some(path) = monitor.path() {
+        send(Message::Path(path.to_owned()));
+    }
     let mut recording: Option<Recording> = None;
     let finish = |recording: &mut Option<Recording>, time, reason| {
         if let Some(recording) = recording.take() {
@@ -356,7 +395,7 @@ fn work(
 
         let next = step.time + interval;
         let is_over = step.sample.is_none();
-        send(Message::Step(step));
+        send(Message::Step(step, monitor.open()));
         if is_over {
             finish(&mut recording, monitor.elapsed(), "exited");
             send(Message::Ended(monitor.exit_code()));

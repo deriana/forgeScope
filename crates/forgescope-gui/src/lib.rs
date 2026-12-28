@@ -1,10 +1,14 @@
 //! A window that follows what a program is doing.
 //!
 //! `app` holds what is known and talks to the thread that follows the program.
-//! `view` draws it and passes on what the user does.
+//! `groups` sorts what is open for the map. `view` draws everything, with the
+//! help of `graph` and `map`, and passes on what the user does.
 
 mod app;
 mod graph;
+mod groups;
+mod icon;
+mod map;
 mod recording;
 #[cfg(all(test, windows))]
 mod tests;

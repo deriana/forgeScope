@@ -16,7 +16,14 @@ It only reads: it never writes to the memory of another process.
 ### In a window
 
 `forgescope-gui` shows a list of the running programs. Choose one to see its CPU and RAM over
-time, and the processes, libraries, connections and files that come and go. With a name, as in
+time, and below that:
+
+- **Map**: the program in the middle, with lines to the companies whose servers it talks to and
+  to the folders whose files it has open. Click on one of them for the details.
+- **Events**: the processes, libraries, connections and files that come and go, one after the
+  other.
+
+Files are only followed after a click on **Files**. With a name, as in
 `forgescope-gui chat.exe`, it starts right away. Everything else needs the command line.
 
 **Record** saves everything from then on in a new file in `Documents\ForgeScope`, in the same

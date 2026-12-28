@@ -16,6 +16,14 @@ eframe.workspace = true
 forgescope-monitor.workspace = true
 forgescope-process.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 serde_json.workspace = true
 

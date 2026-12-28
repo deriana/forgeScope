@@ -12,7 +12,7 @@ mod record;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use forgescope_process::{Files, Module, OpenFile, Process, Socket, cpu_count, list, sockets};
@@ -73,6 +73,13 @@ pub struct Step {
     pub sample: Option<Sample>,
     /// What changed since the last step.
     pub events: Vec<Event>,
+}
+
+/// What is open at one moment, with the pid. None for what is not followed.
+#[derive(Debug, Default)]
+pub struct Open {
+    pub connections: Option<Vec<(u32, Connection)>>,
+    pub files: Option<Vec<(u32, FileUse)>>,
 }
 
 /// What happened since the beginning.
@@ -276,6 +283,29 @@ impl Monitor {
 
     pub fn pids(&self) -> Vec<u32> {
         self.members.iter().map(|m| m.process.pid()).collect()
+    }
+
+    /// Of the program, or None if no process is left or it cannot be told.
+    pub fn path(&self) -> Option<&Path> {
+        // The first module is the program itself.
+        let mut modules = self.members.iter().filter_map(|m| m.modules.as_ref());
+        Some(&modules.find_map(|modules| modules.first())?.path)
+    }
+
+    /// What the last step found, also if it was already open at the start.
+    pub fn open(&self) -> Open {
+        let connections = self.connections.as_ref().and_then(|c| c.before.as_ref());
+        let files = self.files.as_ref().and_then(|f| f.before.as_ref());
+        Open {
+            connections: connections.map(|sockets| {
+                let sockets = sockets.iter();
+                sockets.map(|s| (s.pid, Connection::new(s))).collect()
+            }),
+            files: files.map(|files| {
+                let files = files.iter();
+                files.map(|(pid, f)| (*pid, FileUse::new(f))).collect()
+            }),
+        }
     }
 
     /// How many modules all processes have loaded together.
