@@ -8,9 +8,11 @@
 //! - an *offset* is the position in the file on disk.
 
 mod code;
+mod symbols;
 mod unwind;
 
 pub use code::{Instruction, decode, ending_at};
+pub use symbols::{NamedFunction, Symbols, SymbolsError};
 pub use unwind::Frame;
 
 use object::read::NameOrOrdinal;
@@ -84,6 +86,7 @@ pub struct Binary {
     pub exports: Vec<Symbol>,
     /// Sorted. Empty for everything but x86_64 PE files.
     functions: Vec<Function>,
+    pdb: Option<symbols::PdbReference>,
 }
 
 impl Binary {
@@ -144,6 +147,15 @@ impl Binary {
                 object::File::Pe64(pe) => functions(pe, data),
                 _ => Vec::new(),
             },
+            pdb: file
+                .pdb_info()
+                .ok()
+                .flatten()
+                .map(|info| symbols::PdbReference {
+                    path: text(info.path()),
+                    guid: info.guid(),
+                    age: info.age(),
+                }),
         })
     }
 
@@ -289,6 +301,7 @@ mod tests {
                     unwind: 0,
                 })
                 .to_vec(),
+            pdb: None,
         }
     }
 

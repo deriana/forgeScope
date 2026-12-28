@@ -228,6 +228,7 @@ mod tests {
                 end: 0x1100,
                 unwind: 0x2000,
             }],
+            pdb: None,
         };
         let mut data = vec![0; 0x2000];
         data[0x1000..0x1000 + info.len()].copy_from_slice(info);
