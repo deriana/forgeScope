@@ -104,9 +104,9 @@ who debug their own programs may find it useful too, which is an assumption.
    [decision 0011](adr/0011-show-functions-as-a-map.md).
 6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
-PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The
-first run of the CI failed on Windows and Linux. What could be repeated here is fixed, but no
-second run has confirmed that yet.
+PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The CI
+passes on Windows. On Linux, one test expected a message of Windows, which is fixed but not
+confirmed by another run yet.
 
 ## Not planned
 

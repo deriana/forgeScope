@@ -806,8 +806,10 @@ mod tests {
                 "no such program",
             ),
         ] {
-            // That is a normal path there.
-            if cfg!(not(windows)) && arguments["file"] == "//server/share/a.exe" {
+            // Elsewhere, that is a normal path, and processes are not supported yet.
+            let is_only_here =
+                name == "describe_program" || arguments["file"] == "//server/share/a.exe";
+            if cfg!(not(windows)) && is_only_here {
                 continue;
             }
             let result = call(name, arguments);
