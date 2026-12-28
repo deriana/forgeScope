@@ -1,15 +1,23 @@
 # Product requirements
 
-Version 0.2, 2026-12-28. This replaces the draft 0.1, which described a general workbench
-for processes and memory. Most of that exists in
-[MemForge](https://github.com/deriana/memforge) already, so ForgeScope concentrates on what
-does not: the code behind a value.
+Version 0.3, 2026-12-28.
+
+- 0.1 described a general workbench for processes and memory. Most of that exists in
+  [MemForge](https://github.com/deriana/memforge) already.
+- 0.2 concentrated on what does not: the code behind a value.
+- 0.3 adds a second question: what a running program is doing. The first one stays.
 
 ## Problem
 
-A memory scanner answers where a value is. The next question is usually who changes it, and
-that takes a debugger, a disassembler and some arithmetic to connect the two. ForgeScope
-answers it with one command, in a code base that is small enough to learn from.
+**What is this program doing?** The Task Manager shows numbers for this moment, but not what
+changed a minute ago, which libraries were loaded since then, or which files and servers are in
+use. ForgeScope follows one program and writes down what happens.
+
+**Which code changes this value?** A memory scanner answers where a value is. The next question
+is usually who changes it, and that takes a debugger, a disassembler and some arithmetic to
+connect the two. ForgeScope answers it with one command.
+
+Both in a code base that is small enough to learn from.
 
 ## Users
 
@@ -22,7 +30,10 @@ who debug their own programs may find it useful too, which is an assumption.
 - **Explicit.** The user chooses the process. Nothing is attached or elevated silently.
 - **Honest.** Missing permissions, unsupported systems and uncertain results are reported as
   such, and only what is tested is called supported.
-- **Local.** No account, no telemetry, no network access.
+- **Local.** No account, no telemetry, no network access. That a program uses the network can be
+  shown, but it is never sent anywhere.
+- **Light.** Following a program must not slow it down noticeably. It is not done by attaching a
+  debugger, which only `watch` needs.
 - **Small steps.** Something that works from beginning to end comes before breadth.
 
 ## Requirements
@@ -46,13 +57,30 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-013 | Export the findings in a versioned format | Must | Done |
 | PR-014 | Show function names from debug symbols | Should | Done, from PDB files |
 | PR-015 | Inspect processes on Linux | Should | Planned |
+| PR-016 | Follow the CPU time, memory, threads and handles of a process | Must | Planned, stage 1 |
+| PR-017 | Report libraries that are loaded or unloaded meanwhile | Must | Planned, stage 1 |
+| PR-018 | Follow a program that consists of several processes, such as a browser | Should | Planned, stage 1 |
+| PR-019 | Export what was followed in a versioned format | Should | Planned, stage 1 |
+| PR-020 | Report the files that a process opens | Should | Planned, stage 2 |
+| PR-021 | Report the network connections of a process | Should | Planned, stage 2 |
+| PR-022 | Show all of this in a window | Could | Planned, stage 3 |
 
-PR-001 to PR-013 and a tested build in CI make up the first alpha. CI has not run yet.
+## Stages
+
+1. **Follow the resources.** `forgescope monitor`, by asking Windows at a fixed interval.
+2. **Follow files and network.** Event Tracing for Windows (ETW) reports each event, but usually
+   requires administrator rights. This needs an experiment and a decision record first.
+3. **A window**, once the first two are stable. It uses the same crates as the command line.
+
+PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
+run yet.
 
 ## Not planned
 
 - Writing memory, freezing values or patching files. MemForge covers the first two.
 - Searching memory for values, which MemForge does too.
+- Following the whole computer. The user chooses a program, as everywhere else.
+- Recording the contents of files or network traffic, only that they are used and by whom.
 - A complete debugger with breakpoints in code, stepping or changing registers. Watching an
   address is the only thing that ForgeScope attaches for.
 - Kernel drivers, a decompiler, an emulator, plugins or an AI assistant.
@@ -73,4 +101,6 @@ PR-001 to PR-013 and a tested build in CI make up the first alpha. CI has not ru
 ## Open questions
 
 - Linux has no exception table with this exact layout. Can `.eh_frame` replace it?
-- Is a window worth the effort, or is the command line enough?
+- Which events of ETW are available without administrator rights? If none are, how is that
+  explained to the user without raising privileges silently?
+- Does the window use Tauri, as the first draft suggested, or something smaller?
