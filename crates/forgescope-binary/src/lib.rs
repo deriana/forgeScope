@@ -7,16 +7,25 @@
 //!   each time the program runs,
 //! - an *offset* is the position in the file on disk.
 
+mod abilities;
 mod code;
+mod imports;
 mod symbols;
 mod unwind;
 
+pub use abilities::Ability;
 pub use code::{Instruction, decode, ending_at};
 pub use symbols::{NamedFunction, Symbols, SymbolsError};
 pub use unwind::Frame;
 
-use object::read::NameOrOrdinal;
+use object::read::{ExportTarget, NameOrOrdinal};
 use object::{Architecture, Object, ObjectSection, SectionFlags, elf, pe};
+
+/// The most bytes that are decoded at once. Real functions are much smaller.
+const MOST_CODE: u64 = 64 * 1024;
+
+/// Without a description of the functions, only this much is decoded.
+const UNKNOWN_CODE: u64 = 1024;
 
 /// The file is damaged or of a kind that is not supported.
 #[derive(Debug, thiserror::Error)]
@@ -51,6 +60,9 @@ pub struct Symbol {
     /// The library an import comes from. Always empty for ELF files, which do
     /// not record it.
     pub library: String,
+    /// Of an exported function or variable, or of the pointer to an imported
+    /// one. `None` if it is somewhere else or not known.
+    pub rva: Option<u64>,
 }
 
 /// Where a piece of code starts and ends, as RVAs.
@@ -120,7 +132,6 @@ impl Binary {
 
         // A broken table is no reason to hide the rest of the file. Its symbols
         // are listed up to the first one that makes no sense.
-        let imports = file.imports().into_iter().flatten();
         let exports = file.exports().into_iter().flatten();
         Ok(Self {
             format,
@@ -129,18 +140,27 @@ impl Binary {
             preferred_base,
             entry: file.entry().saturating_sub(preferred_base),
             sections,
-            imports: imports
-                .map_while(Result::ok)
-                .map(|import| Symbol {
-                    name: symbol_name(import.name()),
-                    library: text(import.library()),
-                })
-                .collect(),
+            imports: match &file {
+                object::File::Pe32(pe) => imports::imports(pe, data),
+                object::File::Pe64(pe) => imports::imports(pe, data),
+                _ => (file.imports().into_iter().flatten())
+                    .map_while(Result::ok)
+                    .map(|import| Symbol {
+                        name: symbol_name(import.name()),
+                        library: text(import.library()),
+                        rva: None,
+                    })
+                    .collect(),
+            },
             exports: exports
                 .map_while(Result::ok)
                 .map(|export| Symbol {
                     name: symbol_name(export.name()),
                     library: String::new(),
+                    rva: match export.target() {
+                        ExportTarget::Address { address } => address.checked_sub(preferred_base),
+                        _ => None,
+                    },
                 })
                 .collect(),
             functions: match &file {
@@ -174,6 +194,16 @@ impl Binary {
         (distance < section.file_size).then(|| section.offset + distance)
     }
 
+    /// The imported function whose pointer is at `rva`.
+    pub fn import_at(&self, rva: u64) -> Option<&Symbol> {
+        self.imports.iter().find(|import| import.rva == Some(rva))
+    }
+
+    /// How many functions the file describes.
+    pub fn function_count(&self) -> usize {
+        self.functions.len()
+    }
+
     fn function_at(&self, rva: u64) -> Option<Function> {
         let next = self.functions.partition_point(|f| f.start <= rva);
         let function = self.functions[next.checked_sub(1)?];
@@ -205,6 +235,35 @@ impl Binary {
                 .map_or(section_end, |f| section_end.min(f.start)),
             exact: false,
         })
+    }
+
+    /// Decodes the code at `rva` from `data`, which is the whole file. The
+    /// addresses of the instructions are RVAs.
+    ///
+    /// This is the function around it. If the file does not describe that, it
+    /// begins at `rva`, as the start of an instruction is not known then.
+    pub fn code_at(&self, data: &[u8], rva: u64) -> Option<(CodeRange, Vec<Instruction>)> {
+        let section = self.section_at(rva).filter(|section| section.execute)?;
+        let mut range = self.code_around(rva).unwrap_or(CodeRange {
+            start: rva,
+            end: section.rva + section.size,
+            exact: false,
+        });
+        if !range.exact {
+            range.start = rva;
+            range.end = range.end.min(rva.saturating_add(UNKNOWN_CODE));
+        }
+        range.end = range.end.min(range.start + MOST_CODE);
+        self.decode_range(data, range).map(|code| (range, code))
+    }
+
+    /// Decodes a known range from `data`, which is the whole file.
+    pub fn decode_range(&self, data: &[u8], range: CodeRange) -> Option<Vec<Instruction>> {
+        let start = usize::try_from(self.offset_of(range.start)?).ok()?;
+        let len = usize::try_from(range.end.checked_sub(range.start)?).ok()?;
+        let bytes = data.get(start..)?;
+        let bytes = &bytes[..len.min(bytes.len())];
+        Some(decode(bytes, range.start, self.is_64))
     }
 }
 
@@ -265,7 +324,7 @@ fn functions(file: &object::read::pe::PeFile64<'_>, data: &[u8]) -> Vec<Function
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn section(name: &str, rva: u64, size: u64, offset: u64, file_size: u64) -> Section {
@@ -281,7 +340,7 @@ mod tests {
         }
     }
 
-    fn binary() -> Binary {
+    pub fn binary() -> Binary {
         Binary {
             format: "PE",
             architecture: "x86_64".into(),
@@ -349,6 +408,30 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn calls_of_a_real_file_have_names() {
+        let data = own_file();
+        let binary = Binary::parse(&data).unwrap();
+        assert!(binary.imports.iter().all(|import| import.rva.is_some()));
+        let mut called = Vec::new();
+        for function in &binary.functions {
+            let (range, code) = binary.code_at(&data, function.start).unwrap();
+            assert_eq!(range.start, function.start);
+            let calls = code.iter().filter(|instruction| instruction.is_call);
+            let pointers = calls.filter_map(|instruction| instruction.memory);
+            called.extend(pointers.filter_map(|rva| binary.import_at(rva)));
+        }
+        // Tests read files, so the call has to be there.
+        let is_read = |import: &&Symbol| import.name.ends_with("ReadFile");
+        assert!(called.iter().copied().any(|import| is_read(&import)));
+        let abilities = binary.abilities();
+        assert!(
+            abilities.iter().any(|a| a.title == "Changes files"),
+            "{abilities:?}"
+        );
+    }
+
+    #[test]
     fn damaged_files_do_not_panic() {
         assert!(Binary::parse(b"").is_err());
         assert!(Binary::parse(b"MZ").is_err());
@@ -363,6 +446,8 @@ mod tests {
             if let Ok(binary) = Binary::parse(&damaged) {
                 binary.offset_of(binary.entry);
                 binary.code_around(binary.entry);
+                binary.code_at(&damaged, binary.entry);
+                binary.abilities();
             }
             damaged[index] = original;
         }

@@ -1,6 +1,6 @@
 //! Decodes x86 machine code.
 
-use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter};
+use iced_x86::{Decoder, DecoderOptions, FlowControl, Formatter, IntelFormatter, OpKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instruction {
@@ -10,6 +10,11 @@ pub struct Instruction {
     pub is_call: bool,
     /// Copies or fills memory in a loop of its own, such as `rep movsb`.
     pub repeats: bool,
+    /// Where a call or jump leads to, unless that is only known while it runs.
+    pub target: Option<u64>,
+    /// The address of a variable or pointer that it uses, if it is at a fixed
+    /// distance from the code. Only x86_64 has this.
+    pub memory: Option<u64>,
 }
 
 impl Instruction {
@@ -52,6 +57,14 @@ pub fn decode(bytes: &[u8], address: u64, is_64: bool) -> Vec<Instruction> {
                 ),
                 repeats: instruction.is_string_instruction()
                     && (instruction.has_rep_prefix() || instruction.has_repne_prefix()),
+                target: matches!(
+                    instruction.op0_kind(),
+                    OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64
+                )
+                .then(|| instruction.near_branch_target()),
+                memory: instruction
+                    .is_ip_rel_memory_operand()
+                    .then(|| instruction.ip_rel_memory_address()),
             };
             start = end;
             decoded
@@ -92,6 +105,15 @@ mod tests {
         assert_eq!(code[1].bytes, [0x83, 0x41, 0x10, 0xf9]);
         assert!(code[2].repeats && !code[1].repeats);
         assert!(code[3].is_call && !code[4].is_call);
+        assert_eq!([code[3].target, code[4].target], [Some(0x1010), None]);
+    }
+
+    #[test]
+    fn positions_next_to_the_code_are_known() {
+        // call qword ptr [rip+0x10]
+        let code = decode(&[0xff, 0x15, 0x10, 0, 0, 0], 0x1000, true);
+        assert_eq!((code[0].memory, code[0].target), (Some(0x1016), None));
+        assert!(code[0].is_call);
     }
 
     #[test]
