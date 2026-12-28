@@ -1,6 +1,6 @@
 # Product requirements
 
-Version 0.4, 2026-12-28.
+Version 0.4, 2026-12-29.
 
 - 0.1 described a general workbench for processes and memory. Most of that exists in
   [MemForge](https://github.com/deriana/memforge) already.
@@ -78,6 +78,7 @@ who debug their own programs may find it useful too, which is an assumption.
 | PR-029 | List the places that call a function or use an import | Should | Done, for x86 |
 | PR-030 | Search the texts in a file, and show the code that uses one | Should | Done, for Latin letters |
 | PR-031 | Give own names and notes to functions, saved in a file next to the recordings | Could | Done, for each build |
+| PR-035 | Show a function as a map of who uses it and what it uses, and machine code only if asked for | Should | Done, up to 12 callers and 40 used things |
 | PR-032 | Compare two recordings, such as before and after an update | Could | Planned, stage 6 |
 | PR-033 | Warn about chosen events, such as a connection to an unknown owner | Could | Planned, stage 6 |
 | PR-034 | Find the code behind a value in the window, after asking and only for chosen programs | Could | Planned, stage 6 |
@@ -95,11 +96,13 @@ who debug their own programs may find it useful too, which is an assumption.
 4. **Look inside.** The files of a program, what they could do, and their code, without touching
    the running program. See [decision 0009](adr/0009-look-inside-of-files-in-the-window.md).
 5. **Find the way.** From an import or a text to the code that uses it, with own notes. See
-   [decision 0010](adr/0010-search-uses-and-keep-notes.md).
+   [decision 0010](adr/0010-search-uses-and-keep-notes.md). How it is shown is in
+   [decision 0011](adr/0011-show-functions-as-a-map.md).
 6. **Compare and watch.** Differences between two runs, warnings, and `watch` in the window.
 
-PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. CI has not
-run yet.
+PR-001 to PR-013, PR-016, PR-017 and a tested build in CI make up the first alpha. The
+first run of the CI failed on Windows and Linux. What could be repeated here is fixed, but no
+second run has confirmed that yet.
 
 ## Not planned
 

@@ -1,19 +1,26 @@
 //! Draws what is inside of the files of a program.
 
 use eframe::egui::{
-    Align2, Button, CentralPanel, Color32, CornerRadius, FontId, Frame, Key, Label, Rect, RichText,
-    ScrollArea, Sense, SidePanel, TextEdit, TextStyle, TextWrapMode, Ui, pos2, vec2,
+    Align2, Button, CentralPanel, CollapsingHeader, Color32, CornerRadius, FontId, Frame, Key,
+    Label, Rect, RichText, ScrollArea, Sense, SidePanel, TextEdit, TextStyle, TextWrapMode, Ui,
+    pos2, vec2,
 };
 use forgescope_binary::{Ability, Section, Symbol, UseKind};
 use forgescope_monitor::clean;
 
-use crate::inside::{Code, Contents, Edit, FoundTexts, Inside, Page, Uses, Wanted, name};
+use crate::inside::{
+    Code, Contents, Edit, FoundTexts, Inside, Origin, Page, ProgramFile, Uses, Wanted, name,
+};
 use crate::notes::All;
-use crate::style;
+use crate::{relations, style};
 
 /// What the user wants to do. It is done after drawing.
-enum Action {
+pub enum Action {
     Show(u64),
+    ShowRaw,
+    ListCallers,
+    Open(Page),
+    OpenProgram,
     Typed,
     Back,
     Find(String, Wanted),
@@ -45,27 +52,58 @@ fn files(ui: &mut Ui, inside: &mut Inside) {
             .desired_width(f32::INFINITY),
     );
     let filter = inside.file_filter.trim().to_lowercase();
-    let files = inside.files.iter();
-    let found: Vec<_> = files
-        .filter(|path| name(path).to_lowercase().contains(&filter))
-        .cloned()
-        .collect();
-    let height = ui.spacing().interact_size.y;
+    let fits = |file: &&ProgramFile| name(&file.path).to_lowercase().contains(&filter);
+    let found: Vec<ProgramFile> = inside.files.iter().filter(fits).cloned().collect();
     ScrollArea::vertical()
         .id_salt("files")
         .auto_shrink(false)
-        .show_rows(ui, height, found.len(), |ui, rows| {
+        .show(ui, |ui| {
             ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
-            for path in &found[rows] {
-                let is_current = inside.file.as_ref() == Some(path);
-                let row = ui.selectable_label(is_current, name(path));
-                if row.on_hover_text(clean(&path.to_string_lossy())).clicked() {
-                    inside.open(path);
+            for files in found.chunk_by(|a, b| a.origin == b.origin) {
+                let (title, explanation) = match files[0].origin {
+                    Origin::Program => ("The program", "What was started."),
+                    Origin::Own => ("Its own files", "They are in the folder of the program."),
+                    Origin::Other => (
+                        "From other programs",
+                        "Such as overlays and drivers, which put themselves into the program.",
+                    ),
+                    Origin::Windows => (
+                        "From Windows",
+                        "They are the same for every program, so they tell little about this one.",
+                    ),
+                };
+                ui.add_space(4.0);
+                let text = format!("{title} ({})", files.len());
+                if files[0].origin == Origin::Windows {
+                    // A search looks everywhere.
+                    let is_open = inside.shows_windows || !filter.is_empty();
+                    let text = format!("{} {text}", if is_open { "⏷" } else { "⏵" });
+                    let button = ui.selectable_label(false, RichText::new(text).weak());
+                    if button.on_hover_text(explanation).clicked() {
+                        inside.shows_windows = !inside.shows_windows;
+                    }
+                    if !is_open {
+                        continue;
+                    }
+                } else {
+                    let text = if files[0].origin == Origin::Program {
+                        title.to_owned()
+                    } else {
+                        text
+                    };
+                    ui.weak(text).on_hover_text(explanation);
+                }
+                for file in files {
+                    let is_current = inside.file.as_ref() == Some(&file.path);
+                    let row = ui.selectable_label(is_current, name(&file.path));
+                    let row = row.on_hover_text(clean(&file.path.to_string_lossy()));
+                    if row.clicked() {
+                        inside.open(&file.path);
+                    }
                 }
             }
         });
 }
-
 fn file(ui: &mut Ui, inside: &mut Inside) {
     let Some(path) = inside.file.clone() else {
         return;
@@ -86,42 +124,59 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
         Some(Ok(contents)) => contents,
     };
     let binary = &contents.binary;
-    ui.horizontal(|ui| {
-        ui.strong(name(&path));
-        let mut about = format!(
-            "{} for {}, {}",
-            binary.format,
-            binary.architecture,
-            size(contents.size)
-        );
-        if binary.function_count() > 0 {
-            about += &format!(", {} functions", binary.function_count());
-        }
-        if contents.has_symbols {
-            about += ", with their names";
-        }
-        ui.add(Label::new(RichText::new(about).weak()).truncate());
-    });
     ui.horizontal_wrapped(|ui| {
         let page = &mut inside.page;
-        ui.selectable_value(page, Page::Overview, "Overview");
-        ui.selectable_value(page, Page::Imports, "Imports")
-            .on_hover_text("The functions of other files that it asks for.");
-        ui.selectable_value(page, Page::Exports, "Exports")
-            .on_hover_text("The functions that it offers to other files.");
+        ui.strong(name(&path));
+        ui.separator();
+        ui.selectable_value(page, Page::Start, "Start");
         ui.selectable_value(page, Page::Texts, "Texts")
             .on_hover_text("Messages and names in the file. Click on one to find its code.");
-        ui.selectable_value(page, Page::Code, "Code")
-            .on_hover_text("The machine code. Click on a call to follow it.");
-        ui.selectable_value(page, Page::Uses, "Used by")
-            .on_hover_text("The code that uses a text or a function.");
+        ui.selectable_value(page, Page::Functions, "Functions")
+            .on_hover_text("What it asks other files for, and what it offers to them.");
+        ui.selectable_value(page, Page::Code, "Explore")
+            .on_hover_text("One function, who uses it, and what it uses.");
+        if inside.uses.is_some() || inside.wanted.is_some() {
+            ui.selectable_value(page, Page::Uses, "Results")
+                .on_hover_text("The places that the last search has found.");
+        }
     });
     ui.add_space(4.0);
     let mut action = None;
     match inside.page {
-        Page::Overview => overview(ui, contents, &mut action),
-        Page::Imports => symbols(ui, &mut inside.filter, &binary.imports, &mut action),
-        Page::Exports => symbols(ui, &mut inside.filter, &binary.exports, &mut action),
+        Page::Start => {
+            let origin = inside.files.iter().find(|file| file.path == path);
+            let is_from_windows = origin.is_some_and(|file| file.origin == Origin::Windows);
+            if is_from_windows {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        style::ORANGE,
+                        "This file belongs to Windows and is the same for every program.",
+                    );
+                    if ui.button("Open the program").clicked() {
+                        action = Some(Action::OpenProgram);
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            start(ui, contents, &mut inside.ability, &mut action);
+        }
+        Page::Functions => {
+            ui.horizontal_wrapped(|ui| {
+                let exports = &mut inside.shows_exports;
+                let text = format!("Asks for ({})", binary.imports.len());
+                ui.selectable_value(exports, false, text)
+                    .on_hover_text("Functions of other files. Click on one to see who uses it.");
+                let text = format!("Offers ({})", binary.exports.len());
+                ui.selectable_value(exports, true, text)
+                    .on_hover_text("Its own functions, which other files can use.");
+            });
+            let list = if inside.shows_exports {
+                &binary.exports
+            } else {
+                &binary.imports
+            };
+            symbols(ui, &mut inside.filter, list, &mut action);
+        }
         Page::Texts => {
             let filter = &mut inside.text_filter;
             texts(ui, filter, inside.texts.as_ref(), &mut action);
@@ -136,15 +191,15 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
             } else if let Some(found) = &inside.uses {
                 uses(ui, found, notes, &mut action);
             } else {
-                ui.weak("Click on a text or an import, or on `Who uses it?` above some code.");
+                ui.weak("Click on a text or a function to find the code that uses it.");
             }
         }
         Page::Code => {
             if inside.code.is_none() && inside.problem.is_none() && binary.entry == 0 {
-                ui.weak("This file does not begin to run by itself. Choose an exported function.");
+                ui.weak("This file does not begin to run by itself. Choose something in Texts or Functions.");
             }
             let position = &mut inside.position;
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let back = ui.add_enabled(can_go_back, Button::new("Back"));
                 if back.clicked() {
                     action = Some(Action::Back);
@@ -156,24 +211,39 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
                 {
                     action = Some(Action::Show(binary.entry));
                 }
-                let field = TextEdit::singleline(position)
-                    .hint_text("Go to 0x18a4")
-                    .desired_width(130.0);
-                let field = ui.add(field).on_hover_text(
-                    "The distance from the start of the file in memory, as `watch` shows it.",
-                );
-                let is_done = field.lost_focus();
-                if is_done && ui.input(|input| input.key_pressed(Key::Enter)) {
-                    action = Some(Action::Typed);
+                ui.separator();
+                ui.selectable_value(&mut inside.is_raw, false, "Map");
+                let raw = ui.selectable_value(&mut inside.is_raw, true, "Machine code");
+                if raw.clicked() {
+                    inside.is_new = true;
+                }
+                if inside.is_raw {
+                    let field = TextEdit::singleline(position)
+                        .hint_text("Go to 0x18a4")
+                        .desired_width(110.0);
+                    let field = ui.add(field).on_hover_text(
+                        "The distance from the start of the file in memory, as `watch` shows it.",
+                    );
+                    let is_done = field.lost_focus();
+                    if is_done && ui.input(|input| input.key_pressed(Key::Enter)) {
+                        action = Some(Action::Typed);
+                    }
                 }
             });
             if let Some(problem) = &inside.problem {
                 ui.colored_label(ui.visuals().warn_fg_color, problem);
             }
-            let is_new = std::mem::take(&mut inside.is_new);
+            let is_new = inside.is_raw && std::mem::take(&mut inside.is_new);
             if let Some(shown) = &inside.code {
-                heading(ui, shown, &mut inside.edit, &mut action);
-                code(ui, shown, is_new, &mut action);
+                let callers = inside.callers.as_ref();
+                heading(ui, shown, callers, &mut inside.edit, &mut action);
+                if inside.is_raw {
+                    code(ui, shown, is_new, &mut action);
+                } else {
+                    let notes = contents.notes.as_ref().ok();
+                    let is_beginning = shown.start == binary.entry;
+                    relations::draw(ui, shown, callers, notes, is_beginning, &mut action);
+                }
             } else if binary.entry != 0
                 && inside.problem.is_none()
                 && !inside.is_waiting
@@ -185,6 +255,22 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
     }
     match action {
         Some(Action::Show(rva)) => inside.go_to(rva),
+        Some(Action::ShowRaw) => {
+            inside.is_raw = true;
+            inside.is_new = true;
+        }
+        Some(Action::ListCallers) => {
+            if let Some(code) = &inside.code {
+                let wanted = Wanted::Place(code.start);
+                inside.find_uses(relations::title(code), wanted);
+            }
+        }
+        Some(Action::Open(page)) => inside.page = page,
+        Some(Action::OpenProgram) => {
+            if let Some(program) = inside.files.first().cloned() {
+                inside.open(&program.path);
+            }
+        }
         Some(Action::Typed) => inside.go_to_typed(),
         Some(Action::Back) => inside.go_back(),
         Some(Action::Find(title, wanted)) => inside.find_uses(title, wanted),
@@ -198,9 +284,15 @@ fn file(ui: &mut Ui, inside: &mut Inside) {
     }
 }
 
-fn overview(ui: &mut Ui, contents: &Contents, action: &mut Option<Action>) {
+/// What to know first about a file, and where to go from there.
+fn start(
+    ui: &mut Ui,
+    contents: &Contents,
+    ability: &mut Option<usize>,
+    action: &mut Option<Action>,
+) {
     ScrollArea::vertical()
-        .id_salt("overview")
+        .id_salt("start")
         .auto_shrink(false)
         .show(ui, |ui| {
             match &contents.notes {
@@ -218,21 +310,75 @@ fn overview(ui: &mut Ui, contents: &Contents, action: &mut Option<Action>) {
             if contents.abilities.is_empty() {
                 ui.weak("Nothing that ForgeScope knows. It asks for no function that stands out.");
             } else {
-                ui.weak("Judging by the functions of Windows that it asks for. It may never use them, and most of this is normal.");
-                ui.add_space(4.0);
-                let columns = if ui.available_width() > 460.0 { 2 } else { 1 };
-                for row in contents.abilities.chunks(columns) {
-                    ui.columns(columns, |columns| {
-                        for (ui, ability) in columns.iter_mut().zip(row) {
-                            card(ui, ability);
+                ui.weak(
+                    "Click on one to see why. Most of this is normal, and it may never happen.",
+                );
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                    for (index, shown) in contents.abilities.iter().enumerate() {
+                        let is_open = *ability == Some(index);
+                        let button = Button::new(shown.title).corner_radius(11);
+                        if ui.add(button.selected(is_open)).clicked() {
+                            *ability = (!is_open).then_some(index);
                         }
-                    });
+                    }
+                });
+                if let Some(ability) = ability.and_then(|index| contents.abilities.get(index)) {
+                    ui.add_space(4.0);
+                    reasons(ui, ability, &contents.binary.imports, action);
                 }
             }
-            ui.add_space(10.0);
-            ui.strong("What the file consists of");
+            ui.add_space(12.0);
+            ui.strong("How to go on");
             ui.add_space(2.0);
-            sections(ui, &contents.binary.sections);
+            let has_entry = contents.binary.entry != 0;
+            let ways = [
+                (
+                    "Search a text",
+                    "Remember a message from the screen? It leads to the code that shows it.",
+                    Action::Open(Page::Texts),
+                ),
+                (
+                    "Follow it from the beginning",
+                    "See the first function that runs, and go from one to the next.",
+                    Action::Show(contents.binary.entry),
+                ),
+                (
+                    "See what it asks for",
+                    "All functions of Windows and other files, and who uses them.",
+                    Action::Open(Page::Functions),
+                ),
+            ];
+            for (title, meaning, way) in ways {
+                if matches!(way, Action::Show(_)) && !has_entry {
+                    continue;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(title).clicked() {
+                        *action = Some(way);
+                    }
+                    ui.weak(meaning);
+                });
+            }
+            ui.add_space(12.0);
+            CollapsingHeader::new("Technical details").show(ui, |ui| {
+                let binary = &contents.binary;
+                let mut about = format!(
+                    "{} for {}, {}",
+                    binary.format,
+                    binary.architecture,
+                    size(contents.size)
+                );
+                if binary.function_count() > 0 {
+                    about += &format!(", {} functions", binary.function_count());
+                }
+                if contents.has_symbols {
+                    about += ", with their names";
+                }
+                ui.weak(about);
+                sections(ui, &binary.sections);
+            });
         });
 }
 
@@ -254,22 +400,37 @@ fn notes(ui: &mut Ui, all: &All, action: &mut Option<Action>) {
     }
 }
 
-fn card(ui: &mut Ui, ability: &Ability) {
+/// The functions that are the reason for an ability. Each leads to its users.
+fn reasons(ui: &mut Ui, ability: &Ability, imports: &[Symbol], action: &mut Option<Action>) {
     style::card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(ability.title).strong().size(14.5));
-        ui.weak(ability.meaning);
-        let functions = clean(&ability.functions.join(", "));
-        let color = ui.visuals().hyperlink_color;
-        let text = RichText::new(&functions)
-            .monospace()
-            .size(11.0)
-            .color(color);
-        // All of them appear under the mouse.
-        ui.add(Label::new(text).truncate());
+        ui.label(ability.meaning);
+        ui.weak("It asks for these functions. Click on one to see where:");
+        ui.horizontal_wrapped(|ui| {
+            for function in &ability.functions {
+                let text = RichText::new(clean(function)).monospace().size(12.0);
+                // A function without a name is listed with its library.
+                let import = imports.iter().find(|import| {
+                    import.name == *function
+                        || function.strip_suffix(&import.name)
+                            == Some(&format!("{} ", import.library))
+                });
+                let place = import.and_then(|import| Some((import, import.rva?)));
+                match place {
+                    Some((import, rva)) => {
+                        if ui.link(text).clicked() {
+                            let title = format!("{} in {}", import.name, import.library);
+                            *action = Some(Action::Find(clean(&title), Wanted::Place(rva)));
+                        }
+                    }
+                    None => {
+                        ui.label(text);
+                    }
+                }
+            }
+        });
     });
 }
-
 /// What a section is for, going by what may be done with it.
 fn purpose(section: &Section) -> (&'static str, Color32) {
     match (section.execute, section.write) {
@@ -314,7 +475,7 @@ fn sections(ui: &mut Ui, sections: &[Section]) {
 fn symbols(ui: &mut Ui, filter: &mut String, symbols: &[Symbol], action: &mut Option<Action>) {
     ui.add(
         TextEdit::singleline(filter)
-            .hint_text("Only with this text, such as File")
+            .hint_text("Find a function, such as File")
             .desired_width(f32::INFINITY),
     );
     let text = filter.trim().to_lowercase();
@@ -383,6 +544,10 @@ fn texts(
     };
     ui.weak(match found.total - found.lines.len() {
         0 => format!("{} texts. Click on one to find its code.", found.total),
+        _ if found.part.is_empty() => format!(
+            "Some of {} texts that look like sentences. Type something to search all.",
+            found.total
+        ),
         _ => format!(
             "The first {} of {} texts. Type something to see less.",
             found.lines.len(),
@@ -457,23 +622,20 @@ fn uses(ui: &mut Ui, uses: &Uses, notes: Option<&All>, action: &mut Option<Actio
 }
 
 /// What is known about the shown function, and the fields to change that.
-fn heading(ui: &mut Ui, code: &Code, edit: &mut Option<Edit>, action: &mut Option<Action>) {
-    let title = match (&code.name, code.is_function) {
-        (Some(name), _) => name.clone(),
-        (None, true) => "Function without a known name".into(),
-        (None, false) => "Code that the file does not describe".into(),
-    };
+fn heading(
+    ui: &mut Ui,
+    code: &Code,
+    callers: Option<&Uses>,
+    edit: &mut Option<Edit>,
+    action: &mut Option<Action>,
+) {
     ui.horizontal_wrapped(|ui| {
-        ui.strong(&title);
+        ui.label(RichText::new(relations::title(code)).strong().size(16.0));
+        ui.weak(format!("RVA +0x{:x}", code.start)).on_hover_text(
+            "It counts from the start of the file in memory, as all positions here.",
+        );
         if let Some(original) = &code.original {
             ui.weak(original);
-        }
-        if ui.button("Who uses it?").clicked() {
-            let title = match &code.name {
-                Some(name) => name.clone(),
-                None => format!("the function at +0x{:x}", code.start),
-            };
-            *action = Some(Action::Find(title, Wanted::Place(code.start)));
         }
         let button = ui.button("Name it");
         if button
@@ -482,10 +644,8 @@ fn heading(ui: &mut Ui, code: &Code, edit: &mut Option<Edit>, action: &mut Optio
         {
             *action = Some(Action::StartEdit);
         }
-        let positions = RichText::new("All positions are RVAs.").weak();
-        ui.label(positions)
-            .on_hover_text("They count from the start of the file in memory.");
     });
+    ui.weak(relations::summary(code, callers));
     let Some(edit) = edit else {
         if !code.note.text.is_empty() {
             ui.colored_label(style::ORANGE, clean(&code.note.text));
@@ -521,6 +681,8 @@ fn heading(ui: &mut Ui, code: &Code, edit: &mut Option<Edit>, action: &mut Optio
 }
 
 fn code(ui: &mut Ui, code: &Code, is_new: bool, action: &mut Option<Action>) {
+    ui.weak("All positions are RVAs.")
+        .on_hover_text("They count from the start of the file in memory.");
     let height = ui.text_style_height(&TextStyle::Monospace);
     let mut area = ScrollArea::both().id_salt("code").auto_shrink(false);
     if is_new {

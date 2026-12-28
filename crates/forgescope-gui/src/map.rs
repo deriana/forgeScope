@@ -6,9 +6,9 @@ use std::sync::Arc;
 use eframe::egui::epaint::CubicBezierShape;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, Label, Painter, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextStyle, TextureId, Ui, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, Id, Label, Painter, Pos2, Rect,
+    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextStyle, TextureId, Ui,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::groups::{Group, Groups, Item, Kind, Side};
@@ -16,9 +16,9 @@ use crate::groups::{Group, Groups, Item, Kind, Side};
 /// How long a change stands out, in seconds.
 const RECENT: f64 = 3.0;
 
-const NODE_HEIGHT: f32 = 40.0;
-const GAP: f32 = 8.0;
-const TITLE_HEIGHT: f32 = 22.0;
+pub const NODE_HEIGHT: f32 = 40.0;
+pub const GAP: f32 = 8.0;
+pub const TITLE_HEIGHT: f32 = 22.0;
 const MIDDLE_HEIGHT: f32 = 104.0;
 /// With more, the lines would only get longer.
 const MOST_WIDTH: f32 = 1000.0;
@@ -82,7 +82,7 @@ pub fn draw(
                 for (kind, group) in groups_of_side {
                     let place = Rect::from_min_size(pos2(left, top), vec2(width, NODE_HEIGHT));
                     line(ui.painter(), *side, center, place, *kind, group, now);
-                    node(ui, place, *kind, group, selected);
+                    group_node(ui, place, *kind, group, selected);
                     top += NODE_HEIGHT + GAP;
                 }
             }
@@ -166,23 +166,72 @@ fn line(
     };
     let count = group.open.len() as f32;
     let width = 1.5 + (1.0 + count).ln().min(4.0) + if is_recent { 1.0 } else { 0.0 };
+    let color = color(kind).gamma_multiply(strength);
+    connect(painter, from, to, Stroke::new(width, color));
+}
+
+/// A bent line between two boxes.
+pub fn connect(painter: &Painter, from: Pos2, to: Pos2, stroke: Stroke) {
     let bend = vec2((to.x - from.x) / 2.0, 0.0);
     painter.add(CubicBezierShape::from_points_stroke(
         [from, from + bend, to - bend, to],
         false,
         Color32::TRANSPARENT,
-        Stroke::new(width, color(kind).gamma_multiply(strength)),
+        stroke,
     ));
 }
 
-fn node(ui: &Ui, place: Rect, kind: Kind, group: &Group, selected: &mut Option<Kind>) {
+/// What a box shows.
+pub struct Node<'a> {
+    /// A letter or picture in front of the text.
+    pub symbol: &'a str,
+    pub color: Color32,
+    pub title: &'a str,
+    pub detail: &'a str,
+    /// Whether it is as important as the others.
+    pub is_strong: bool,
+    pub is_selected: bool,
+}
+
+fn group_node(ui: &Ui, place: Rect, kind: Kind, group: &Group, selected: &mut Option<Kind>) {
     let is_selected = *selected == Some(kind);
-    let response = ui.interact(place, ui.id().with(kind.title()), Sense::click());
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_selected, kind.title()));
-    if response.clicked() {
+    let is_open = !group.open.is_empty();
+    let detail = match group.open.len() {
+        0 => "all closed".to_owned(),
+        count => format!("{count} open"),
+    };
+    let shown = Node {
+        symbol: &symbol(kind),
+        color: color(kind).gamma_multiply(if is_open { 1.0 } else { 0.4 }),
+        title: kind.title(),
+        detail: &detail,
+        is_strong: is_open,
+        is_selected,
+    };
+    if node(ui, place, ui.id().with(kind.title()), &shown).clicked() {
         *selected = (!is_selected).then_some(kind);
     }
+    if kind.side() == Side::Files {
+        let center = icon(place).center();
+        let part =
+            |x, y, width, height| Rect::from_min_size(center + vec2(x, y), vec2(width, height));
+        let painter = ui.painter();
+        painter.rect_filled(part(-7.0, -5.5, 6.0, 4.0), 1.0, Color32::WHITE);
+        painter.rect_filled(part(-7.0, -3.5, 14.0, 9.0), 1.5, Color32::WHITE);
+    }
+}
+
+/// The place of the symbol in a box.
+fn icon(place: Rect) -> Rect {
+    Rect::from_center_size(place.left_center() + vec2(21.0, 0.0), vec2(26.0, 26.0))
+}
+
+/// A box that can be clicked.
+pub fn node(ui: &Ui, place: Rect, id: Id, node: &Node) -> Response {
+    let response = ui.interact(place, id, Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Button, true, node.is_selected, node.title)
+    });
     let response = response.on_hover_cursor(CursorIcon::PointingHand);
 
     let visuals = ui.visuals();
@@ -195,47 +244,28 @@ fn node(ui: &Ui, place: Rect, kind: Kind, group: &Group, selected: &mut Option<K
     };
     painter.rect_filled(place, corners, visuals.panel_fill);
     painter.rect_filled(place, corners, fill);
-    let stroke = if is_selected || response.has_focus() {
+    let stroke = if node.is_selected || response.has_focus() {
         Stroke::new(1.5_f32, visuals.hyperlink_color)
     } else {
         visuals.widgets.noninteractive.bg_stroke
     };
     painter.rect_stroke(place, corners, stroke, StrokeKind::Inside);
+    badge(painter, icon(place), node.symbol, node.color);
 
-    let is_open = !group.open.is_empty();
-    let icon = Rect::from_center_size(place.left_center() + vec2(21.0, 0.0), vec2(26.0, 26.0));
-    let strength = if is_open { 1.0 } else { 0.4 };
-    badge(
-        painter,
-        icon,
-        &symbol(kind),
-        color(kind).gamma_multiply(strength),
-    );
-    if kind.side() == Side::Files {
-        let center = icon.center();
-        let part =
-            |x, y, width, height| Rect::from_min_size(center + vec2(x, y), vec2(width, height));
-        painter.rect_filled(part(-7.0, -5.5, 6.0, 4.0), 1.0, Color32::WHITE);
-        painter.rect_filled(part(-7.0, -3.5, 14.0, 9.0), 1.5, Color32::WHITE);
-    }
-    let count = match group.open.len() {
-        0 => "all closed".to_owned(),
-        count => format!("{count} open"),
-    };
-    let strong = if is_open {
+    let weak = visuals.weak_text_color();
+    let strong = if node.is_strong {
         visuals.strong_text_color()
     } else {
-        visuals.weak_text_color()
+        weak
     };
     let width = place.width() - 48.0;
-    let weak = visuals.weak_text_color();
-    let title = fit(painter, kind.title(), 13.5, strong, width);
-    let count = fit(painter, &count, 11.5, weak, width);
+    let title = fit(painter, node.title, 13.5, strong, width);
+    let detail = fit(painter, node.detail, 11.5, weak, width);
     let corner = place.min + vec2(41.0, 0.0);
     painter.galley(corner + vec2(0.0, 4.0), title, strong);
-    painter.galley(corner + vec2(0.0, 21.0), count, weak);
+    painter.galley(corner + vec2(0.0, 21.0), detail, weak);
+    response
 }
-
 fn badge(painter: &Painter, place: Rect, text: &str, color: Color32) {
     painter.circle_filled(place.center(), place.width() / 2.0, color);
     let font = FontId::proportional(place.width() * 0.55);
@@ -281,7 +311,7 @@ fn color(kind: Kind) -> Color32 {
 }
 
 /// One line that ends with `…` if there is not enough space.
-fn fit(painter: &Painter, text: &str, size: f32, color: Color32, width: f32) -> Arc<Galley> {
+pub fn fit(painter: &Painter, text: &str, size: f32, color: Color32, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
     job.wrap = TextWrapping::truncate_at_width(width);
     painter.layout_job(job)

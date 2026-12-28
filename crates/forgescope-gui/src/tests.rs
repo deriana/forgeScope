@@ -16,6 +16,9 @@ use serde_json::Value;
 use crate::app::{App, MOST_EVENTS, Saving, State};
 use crate::view;
 
+/// Much longer than needed, as the computers of the CI are slow.
+const LONGEST: Duration = Duration::from_secs(60);
+
 struct Window {
     app: App,
     context: Context,
@@ -85,7 +88,7 @@ impl Window {
             }
             let shown = &self.texts;
             assert!(
-                started.elapsed() < Duration::from_secs(10),
+                started.elapsed() < LONGEST,
                 "`{text}` is missing in {shown:?}"
             );
             std::thread::sleep(Duration::from_millis(5));
@@ -199,7 +202,7 @@ fn the_map_shows_what_is_open() {
         texts.any(|(text, _)| text.starts_with("closed") && text.contains(&connection))
     };
     while !is_closed(&window) {
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < LONGEST);
         window.frame(Vec::new());
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -217,32 +220,7 @@ fn the_map_shows_what_is_open() {
     fs::remove_file(path).unwrap();
 }
 
-#[test]
-fn the_files_of_a_program_can_be_explored() {
-    let mut window = Window::open();
-    window.choose_self();
-    window.click("Inside");
-    window.see("What it could do");
-    // Other tests write files.
-    window.see("Changes files");
-
-    window.click("Imports");
-    window.click("Only with this text");
-    window.type_in("writefile");
-    window.see("WriteFile");
-    assert!(window.find("ReadFile").is_none());
-
-    window.click("Code");
-    // The name comes from the PDB file, which the compiler has just written.
-    window.see("mainCRTStartup");
-    window.see("All positions are RVAs.");
-    window.click("call 0x");
-    window.see("__security_init_cookie");
-    window.click("Back");
-    window.see("mainCRTStartup");
-
-    window.click("Go to 0x18a4");
-    window.type_in("0x7fffffff");
+fn press_enter(window: &mut Window) {
     let key = |pressed| Event::Key {
         key: Key::Enter,
         physical_key: None,
@@ -251,19 +229,82 @@ fn the_files_of_a_program_can_be_explored() {
         modifiers: Modifiers::NONE,
     };
     window.frame(vec![key(true), key(false)]);
+}
+
+#[test]
+fn the_files_of_a_program_can_be_explored() {
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.see("What it could do");
+    // The reasons only appear after a click. Other tests write files.
+    assert!(window.find("WriteFile").is_none());
+    window.click("Changes files");
+    window.see("Writes, moves or deletes files.");
+    window.see("WriteFile");
+    assert!(window.find(".rdata").is_none());
+    window.click("Technical details");
+    window.see("PE for x86_64");
+
+    window.click("Functions");
+    window.click("Find a function");
+    window.type_in("writefile");
+    window.see("WriteFile");
+    assert!(window.find("ReadFile").is_none());
+
+    // The name comes from the PDB file, which the compiler has just written.
+    window.click("Explore");
+    window.see("mainCRTStartup");
+    window.see("Windows starts the file here.");
+    window.click("__security_init_cookie");
+    window.see("uses it once");
+    window.see("GetCurrentProcessId");
+    window.click("Back");
+    window.see("Windows starts the file here.");
+
+    window.click("Machine code");
+    window.see("All positions are RVAs.");
+    window.click("call 0x");
+    window.see("GetSystemTimeAsFileTime in ");
+    window.click("Back");
+    window.click("Go to 0x18a4");
+    window.type_in("0x7fffffff");
+    press_enter(&mut window);
     window.see("There is no code at +0x7fffffff.");
     // What was there before is still visible.
     window.see("mainCRTStartup");
+}
 
-    // The libraries are there as well.
+#[test]
+fn files_of_windows_are_kept_apart() {
+    let mut window = Window::open();
+    window.choose_self();
+    window.click("Inside");
+    window.see("The program");
+    window.see("From Windows (");
+    assert!(window.find("KERNEL32.DLL").is_none());
+    window.click("From Windows (");
+    window.see("GDI32.dll");
+
+    // A search finds them as well.
+    window.click("From Windows (");
     window.click("Find a file");
     window.type_in("kernel32");
     window.click("KERNEL32.DLL");
-    window.click("Exports");
-    window.click("Only with this text");
+    window.see("This file belongs to Windows");
+    window.click("Functions");
+    window.click("Offers (");
+    window.click("Find a function");
     window.type_in("Sleep");
     window.click("SleepEx");
-    window.see("+0x");
+    // It only jumps to the file that contains it, and its neighbours do not count.
+    window.see("from api-ms-win-core");
+    window.see(" 1 function of another file.");
+    window.click("Start");
+    window.click("Open the program");
+    window.see("What it could do");
+    window.frame(Vec::new());
+    assert!(window.find("This file belongs to Windows").is_none());
 }
 
 #[test]
@@ -272,19 +313,20 @@ fn a_text_leads_to_its_code_and_keeps_a_name() {
     let mut window = Window::saving_to(folder.clone());
     window.choose_self();
     window.click("Inside");
-    window.click("Texts");
+    window.click("Search a text");
+    window.see("that look like sentences");
     window.click("Find a text");
-    // `view::draw` shows this text.
-    // Each letter starts a search, and the field has to stay active.
+    // `view::draw` shows this text. Each letter starts a search, and the field
+    // has to stay active.
     for letter in "choose one on the".chars() {
         window.type_in(&letter.to_string());
         window.see(" texts");
     }
+    // Only one function uses it, so there is no list in between.
     window.click("Choose one on the left");
-    window.see("Used in 1 place.");
-    window.click("+0x");
+    window.see("Used in ");
     window.see("view::");
-    window.see("Name it");
+    window.see("Choose one on the left");
 
     window.click("Name it");
     window.click("Own name");
@@ -296,7 +338,7 @@ fn a_text_leads_to_its_code_and_keeps_a_name() {
     window.see("found by its text");
     // The name in the file is still there.
     window.see("view::");
-    window.click("Used by");
+    window.click("Results");
     window.see("draws the window");
 
     // A new window knows it as well.
@@ -308,7 +350,6 @@ fn a_text_leads_to_its_code_and_keeps_a_name() {
     window.click("draws the window");
     window.see("Name it");
     window.see("found by its text");
-    window.click("Who uses it?");
     window.see("Used in ");
     fs::remove_dir_all(folder).unwrap();
 }
@@ -318,18 +359,15 @@ fn an_import_leads_to_its_callers() {
     let mut window = Window::open();
     window.choose_self();
     window.click("Inside");
-    window.click("Used by");
-    window.see("Click on a text or an import");
-    window.click("Imports");
-    window.click("Only with this text");
+    window.click("Functions");
+    window.click("Find a function");
     window.type_in("SHDefExtractIconW");
+    assert!(window.find("Results").is_none());
     // The first one is what was typed.
     window.click(" SHDefExtractIconW");
-    window.see("SHDefExtractIconW in ");
-    window.see("Used in ");
+    window.see("Results");
     window.see("icon::");
 }
-
 #[test]
 fn notes_that_cannot_be_saved_are_explained() {
     let folder = new_folder("no-notes");
@@ -337,7 +375,7 @@ fn notes_that_cannot_be_saved_are_explained() {
     let mut window = Window::saving_to(folder.clone());
     window.choose_self();
     window.click("Inside");
-    window.click("Code");
+    window.click("Explore");
     window.click("Name it");
     window.click("Own name");
     window.type_in("start");
@@ -499,9 +537,12 @@ fn problems_are_explained() {
         window.app.session.as_ref().unwrap().state,
         State::Failed(_)
     ));
-    // Windows does not allow to look into this one.
-    window.app.open("System");
-    window.see("permission denied");
+    // Windows does not allow to look into this one, except for administrators.
+    let folder = std::env::var("SystemRoot").unwrap() + r"\System32\config";
+    if fs::read_dir(folder).is_err() {
+        window.app.open("System");
+        window.see("permission denied");
+    }
 }
 
 #[test]

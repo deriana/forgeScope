@@ -174,7 +174,7 @@ fn session(app: &mut App, ui: &mut Ui, action: &mut Option<Action>) {
         Tab::Inside => {
             // The program itself is the most interesting one.
             if let (None, Some(program)) = (&app.inside.file, app.inside.files.first().cloned()) {
-                app.inside.open(&program);
+                app.inside.open(&program.path);
             }
             return pages::draw(ui, &mut app.inside);
         }

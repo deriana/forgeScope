@@ -245,7 +245,8 @@ impl Binary {
     /// addresses of the instructions are RVAs.
     ///
     /// This is the function around it. If the file does not describe that, it
-    /// begins at `rva`, as the start of an instruction is not known then.
+    /// begins at `rva`, as the start of an instruction is not known then, and
+    /// goes on until nothing leads any further.
     pub fn code_at(&self, data: &[u8], rva: u64) -> Option<(CodeRange, Vec<Instruction>)> {
         let section = self.section_at(rva).filter(|section| section.execute)?;
         let mut range = self.code_around(rva).unwrap_or(CodeRange {
@@ -258,7 +259,12 @@ impl Binary {
             range.end = range.end.min(rva.saturating_add(UNKNOWN_CODE));
         }
         range.end = range.end.min(range.start + MOST_CODE);
-        self.decode_range(data, range).map(|code| (range, code))
+        let mut code = self.decode_range(data, range)?;
+        if !range.exact {
+            code.truncate(code::len_of_function(&code));
+            range.end = code.last().map_or(range.end, Instruction::end);
+        }
+        Some((range, code))
     }
 
     /// Decodes a known range from `data`, which is the whole file.

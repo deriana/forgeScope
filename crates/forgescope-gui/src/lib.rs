@@ -2,7 +2,7 @@
 //!
 //! `app` holds what is known and talks to the thread that follows the program.
 //! `groups` sorts what is open for the map, and `inside` reads the files of the
-//! program. `view` draws everything, with the help of `graph`, `map` and `pages`,
+//! program. `view` draws everything, with the help of `graph`, `map`, `pages` and `relations`,
 //! and passes on what the user does.
 
 mod app;
@@ -14,6 +14,7 @@ mod map;
 mod notes;
 mod pages;
 mod recording;
+mod relations;
 mod style;
 #[cfg(all(test, windows))]
 mod tests;

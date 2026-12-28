@@ -72,6 +72,27 @@ pub fn decode(bytes: &[u8], address: u64, is_64: bool) -> Vec<Instruction> {
         .collect()
 }
 
+/// The number of instructions up to the one after which the CPU never goes on,
+/// unless an earlier jump leads behind it.
+pub fn len_of_function(code: &[Instruction]) -> usize {
+    let mut farthest = 0;
+    for (index, instruction) in code.iter().enumerate() {
+        let name = instruction.text.split(' ').next().unwrap_or_default();
+        let is_last = matches!(name, "ret" | "jmp" | "int3" | "ud2");
+        if is_last && farthest < instruction.end() {
+            return index + 1;
+        }
+        // A jump far away leads to another function.
+        let is_near = |target: &u64| code.last().is_some_and(|last| *target <= last.address);
+        if let Some(target) = instruction.target.filter(is_near)
+            && !instruction.is_call
+        {
+            farthest = farthest.max(target);
+        }
+    }
+    code.len()
+}
+
 /// The instruction that ends right before `address`.
 pub fn ending_at(code: &[Instruction], address: u64) -> Option<&Instruction> {
     code.iter().find(|instruction| instruction.end() == address)
@@ -114,6 +135,19 @@ mod tests {
         let code = decode(&[0xff, 0x15, 0x10, 0, 0, 0], 0x1000, true);
         assert_eq!((code[0].memory, code[0].target), (Some(0x1016), None));
         assert!(code[0].is_call);
+    }
+
+    #[test]
+    fn functions_end_where_nothing_leads_further() {
+        // je +1; ret; nop; ret; push rbp
+        let code = decode(&[0x74, 0x01, 0xc3, 0x90, 0xc3, 0x55], 0x1000, true);
+        assert_eq!(len_of_function(&code), 4);
+        // jmp qword ptr [rip]; jmp qword ptr [rip]
+        let jump = [0xff, 0x25, 0, 0, 0, 0];
+        let code = decode(&jump.repeat(2), 0x1000, true);
+        assert_eq!(len_of_function(&code), 1);
+        let code = decode(&[0x90, 0x90], 0x1000, true);
+        assert_eq!(len_of_function(&code), 2);
     }
 
     #[test]
